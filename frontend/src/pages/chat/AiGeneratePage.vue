@@ -15,6 +15,8 @@ import { MagicStick, Check, Loading, Close, Minus, View, ArrowDown, ArrowUp } fr
 const router = useRouter()
 const prompt = ref('')
 const loading = ref(false)
+const startDate = ref('')
+const endDate = ref('')
 const resultTrip = ref<TripVO | null>(null)
 const resultDays = ref<TripDayVO[]>([])
 const generatedConversationId = ref<number | null>(null)
@@ -210,7 +212,7 @@ function startSSEStream(userPrompt: string, conversationId?: number) {
       'Accept': 'text/event-stream',
       ...(token ? { 'Authorization': `Bearer ${token}` } : {})
     },
-    body: JSON.stringify({ prompt: userPrompt, conversationId })
+    body: JSON.stringify({ prompt: userPrompt, conversationId, startDate: startDate.value, endDate: endDate.value })
   })
   .then(response => {
     if (!response.ok) {
@@ -481,6 +483,15 @@ const samplePrompts = [
 function openNoteUrl(url: string) {
   if (url) window.open(url, '_blank')
 }
+
+function disabledDate(date: Date) {
+  return date < new Date(new Date().toDateString())
+}
+
+function disabledEndDate(date: Date) {
+  if (!startDate.value) return date < new Date(new Date().toDateString())
+  return date < new Date(startDate.value)
+}
 </script>
 
 <template>
@@ -511,6 +522,29 @@ function openNoteUrl(url: string) {
             class="prompt-input"
           />
           <div class="prompt-border-glow"></div>
+        </div>
+
+        <div class="date-section">
+          <div class="date-item">
+            <span class="date-label">出发日期</span>
+            <el-date-picker
+              v-model="startDate"
+              type="date"
+              placeholder="选择出发日期"
+              :disabled-date="disabledDate"
+              class="date-picker"
+            />
+          </div>
+          <div class="date-item">
+            <span class="date-label">返回日期</span>
+            <el-date-picker
+              v-model="endDate"
+              type="date"
+              placeholder="选择返回日期"
+              :disabled-date="disabledEndDate"
+              class="date-picker"
+            />
+          </div>
         </div>
 
         <div class="sample-prompts">
@@ -877,6 +911,36 @@ function openNoteUrl(url: string) {
 
 .sample-prompts {
   margin-top: 12px;
+}
+
+.date-section {
+  display: flex;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.date-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.date-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+:deep(.date-picker .el-input__wrapper) {
+  background: var(--overlay-bg-dark);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+:deep(.date-picker .el-input__inner) {
+  color: var(--text-primary);
+  font-size: 14px;
 }
 
 .sample-label {

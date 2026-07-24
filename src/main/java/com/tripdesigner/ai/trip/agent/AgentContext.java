@@ -7,6 +7,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -44,6 +45,12 @@ public class AgentContext {
 
     /** 用户的原始旅行需求描述 */
     private String userRequest;
+
+    /** 用户指定的出发日期 */
+    private LocalDate startDate;
+
+    /** 用户指定的返回日期 */
+    private LocalDate endDate;
 
     /** 各 Agent 的执行步骤记录 */
     private List<AgentStep> steps = new ArrayList<>();

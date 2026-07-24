@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -188,23 +189,25 @@ public class WorkflowEngine {
      * @return 工作流执行结果（包含会话 ID、对话 ID 和生成的行程）
      */
     public WorkflowResult streamExecute(Long userId, String userEmail, Long givenConversationId, 
-                                        String userRequest, Consumer<SseMessage> contentCallback) {
+                                        String userRequest, Consumer<SseMessage> contentCallback,
+                                        LocalDate startDate, LocalDate endDate) {
         SetupResult setup = setupService.setup(userId, givenConversationId, userRequest);
         Long convId = setup.conversationId();
         Long sessionId = setup.sessionId();
 
-        return streamExecuteCore(userId, userEmail, userRequest, convId, sessionId, contentCallback);
+        return streamExecuteCore(userId, userEmail, userRequest, convId, sessionId, contentCallback, startDate, endDate);
     }
 
     /**
      * 执行完整的多人协作工作流，生成旅行计划。
      */
-    public WorkflowResult execute(Long userId, String userEmail, Long givenConversationId, String userRequest) {
+    public WorkflowResult execute(Long userId, String userEmail, Long givenConversationId, String userRequest,
+                                  LocalDate startDate, LocalDate endDate) {
         SetupResult setup = setupService.setup(userId, givenConversationId, userRequest);
         Long convId = setup.conversationId();
         Long sessionId = setup.sessionId();
 
-        return executeCore(userId, userEmail, userRequest, convId, sessionId);
+        return executeCore(userId, userEmail, userRequest, convId, sessionId, startDate, endDate);
     }
 
     /**
@@ -220,21 +223,21 @@ public class WorkflowEngine {
      */
     public WorkflowResult executeWithExistingSession(Long userId, String userEmail,
                                                      Long convId, Long sessionId, String userRequest) {
-        return executeCore(userId, userEmail, userRequest, convId, sessionId);
+        return executeCore(userId, userEmail, userRequest, convId, sessionId, null, null);
     }
 
     /**
      * 工作流核心执行逻辑（Phase 2-5），被 execute 和 executeWithExistingSession 共用。
      */
     private WorkflowResult executeCore(Long userId, String userEmail, String userRequest,
-                                       Long convId, Long sessionId) {
+                                       Long convId, Long sessionId, LocalDate startDate, LocalDate endDate) {
         cancelFlags.put(sessionId, new AtomicBoolean(false));
 
         try {
             log.info("[WorkflowEngine] Starting workflow for user={}, conversation={}", userId, convId);
 
             // 构建 Agent 共享上下文（包含用户偏好、记忆摘要和对话历史）
-            AgentContext context = buildContext(userId, userEmail, userRequest, convId);
+            AgentContext context = buildContext(userId, userEmail, userRequest, convId, startDate, endDate);
             // 设置当前 context，供 TripPlanningTools 回调时同步 tripId
             this.currentContext = context;
             // 清空 ThreadLocal，避免上一轮残留
@@ -281,13 +284,14 @@ public class WorkflowEngine {
      * 流式工作流核心执行逻辑（Phase 2-5），支持实时推送每个 Agent 的输出。
      */
     private WorkflowResult streamExecuteCore(Long userId, String userEmail, String userRequest,
-                                             Long convId, Long sessionId, Consumer<SseMessage> contentCallback) {
+                                             Long convId, Long sessionId, Consumer<SseMessage> contentCallback,
+                                             LocalDate startDate, LocalDate endDate) {
         cancelFlags.put(sessionId, new AtomicBoolean(false));
 
         try {
             log.info("[WorkflowEngine] Starting streaming workflow for user={}, conversation={}", userId, convId);
 
-            AgentContext context = buildContext(userId, userEmail, userRequest, convId);
+            AgentContext context = buildContext(userId, userEmail, userRequest, convId, startDate, endDate);
             this.currentContext = context;
             currentTripId.remove();
 
@@ -588,11 +592,14 @@ public class WorkflowEngine {
      * @param convId     对话 ID
      * @return 构建好的 AgentContext
      */
-    private AgentContext buildContext(Long userId, String userEmail, String userRequest, Long convId) {
+    private AgentContext buildContext(Long userId, String userEmail, String userRequest, Long convId,
+                                      LocalDate startDate, LocalDate endDate) {
         AgentContext context = new AgentContext();
         context.setUserId(userId);
         context.setUserEmail(userEmail);
         context.setUserRequest(userRequest);
+        context.setStartDate(startDate);
+        context.setEndDate(endDate);
         context.setPreferenceSummary(memoryAppService.getPreferenceSummary(userId));
         context.setTripMemorySummary(memoryAppService.getTripMemorySummary(userId));
         context.setConversationHistory(buildConversationHistory(convId));

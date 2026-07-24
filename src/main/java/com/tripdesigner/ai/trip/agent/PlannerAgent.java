@@ -58,14 +58,15 @@ public class PlannerAgent extends AbstractAgent {
             When creating a trip:
             - title: use a descriptive name like "{Destination} {Days} Day Trip"
             - destinationName: the main destination
-            - startDate/endDate: MUST be in the FUTURE (year %d or later). If user doesn't specify dates,
-              use dates starting from next week or next month. NEVER use past dates like 2024 or earlier.
-              Example: if current date is 2026-07-21, valid dates are 2026-07-28 onwards.
+            - startDate/endDate: MUST be in the FUTURE (year %d or later). If the user has specified
+              specific travel dates in the context, ALWAYS use those dates. Only generate dates
+              yourself if no specific dates were provided. If dates are provided, use them exactly.
+              Example: if user specified startDate=2026-08-15 and endDate=2026-08-20, use those exact dates.
             - budget: if mentioned, use the specified amount
             - description: brief overview of the trip
 
             Output should include:
-            - days_count: integer
+            - days_count: integer (calculated from startDate to endDate if dates are provided)
             - destinations: list of destination names
             - budget_notes: budget allocation suggestions
             - interests: list of key interests/activities
@@ -147,6 +148,23 @@ public class PlannerAgent extends AbstractAgent {
                 ? context.getRagKnowledgeContext()
                 : "No destination knowledge available.";
 
+        // 方案3：注入用户指定的旅行日期（如果有）
+        String dateContext = "";
+        if (context.getStartDate() != null || context.getEndDate() != null) {
+            dateContext = "\n=== TRAVEL DATES (USER SPECIFIED) ===\n";
+            if (context.getStartDate() != null) {
+                dateContext += "Start Date: " + context.getStartDate() + "\n";
+            }
+            if (context.getEndDate() != null) {
+                dateContext += "End Date: " + context.getEndDate() + "\n";
+            }
+            dateContext += "IMPORTANT: Use these exact dates when creating the trip. ";
+            if (context.getStartDate() != null && context.getEndDate() != null) {
+                long days = java.time.temporal.ChronoUnit.DAYS.between(context.getStartDate(), context.getEndDate()) + 1;
+                dateContext += "This is a " + days + "-day trip.\n";
+            }
+        }
+
         return """
                 === CONVERSATION HISTORY ===
                 %s
@@ -159,12 +177,14 @@ public class PlannerAgent extends AbstractAgent {
 
                 === DESTINATION KNOWLEDGE (RAG-retrieved, use for accurate recommendations) ===
                 %s
+                %s
 
                 Analyze this request and provide a structured plan for the other agents to follow.
                 Take user preferences and past experiences into account when planning.
                 Use destination knowledge to provide accurate, up-to-date recommendations.
                 If conversation history exists, use it to understand context and follow up on prior requests.
-                """.formatted(conversationHistory, userRequest, memoryContext, knowledgeContext);
+                If specific travel dates are provided above, ALWAYS use those dates when creating the trip.
+                """.formatted(conversationHistory, userRequest, memoryContext, knowledgeContext, dateContext);
     }
 
     /**

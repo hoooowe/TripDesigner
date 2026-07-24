@@ -1007,22 +1007,23 @@ watch(() => tripId.value, async (newId) => {
 .export-options {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .export-btn {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
   justify-content: flex-start;
-  padding: 16px;
+  padding: 14px 16px;
   background: var(--input-bg);
   border: 1px solid var(--border-color);
   border-radius: 12px;
   color: var(--text-primary);
   font-size: 14px;
   transition: all 0.2s;
+  line-height: 1.4;
 }
 
 .export-btn:hover {
@@ -1031,19 +1032,24 @@ watch(() => tripId.value, async (newId) => {
 }
 
 .export-icon {
-  font-size: 24px;
+  font-size: 26px;
+  flex-shrink: 0;
+  line-height: 1;
 }
 
 .export-info {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  flex: 1;
+  min-width: 0;
 }
 
 .export-name {
   font-weight: 600;
   font-size: 15px;
   color: var(--text-primary);
+  margin-bottom: 2px;
 }
 
 .export-desc {
