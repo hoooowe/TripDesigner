@@ -11,6 +11,12 @@ import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
 import org.apache.hc.core5.http.io.SocketConfig;
 import org.apache.hc.core5.util.Timeout;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.document.MetadataMode;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.ai.openai.OpenAiEmbeddingModel;
+import org.springframework.ai.openai.OpenAiEmbeddingOptions;
+import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -86,5 +92,27 @@ public class SpringAiConfig {
     @Bean
     public ChatClient chatClient(ChatClient.Builder builder) {
         return builder.build();
+    }
+
+    /**
+     * 自定义 EmbeddingModel，使用独立的 Ollama 服务进行向量计算。
+     * 与 Chat 模型使用的商汤日日新服务分离，避免模型不兼容问题。
+     */
+    @Bean
+    @Primary
+    public EmbeddingModel embeddingModel(
+            @Value("${AI_EMBEDDING_BASE_URL:http://localhost:11434}") String baseUrl,
+            @Value("${AI_EMBEDDING_API_KEY:ollama}") String apiKey,
+            @Value("${AI_EMBEDDING_MODEL:nomic-embed-text}") String model,
+            RestClient.Builder restClientBuilder) {
+        OpenAiApi openAiApi = OpenAiApi.builder()
+                .baseUrl(baseUrl)
+                .apiKey(apiKey)
+                .restClientBuilder(restClientBuilder)
+                .build();
+        OpenAiEmbeddingOptions options = OpenAiEmbeddingOptions.builder()
+                .model(model)
+                .build();
+        return new OpenAiEmbeddingModel(openAiApi, MetadataMode.EMBED, options);
     }
 }
