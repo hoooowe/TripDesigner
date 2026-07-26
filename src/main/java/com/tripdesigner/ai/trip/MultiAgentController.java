@@ -51,7 +51,10 @@ public class MultiAgentController {
         UserContext ctx = requireAuth();
         return Result.success(workflowEngine.execute(
                 ctx.userId(), ctx.email(), request.getConversationId(), request.getPrompt(),
-                request.getStartDate(), request.getEndDate()));
+                request.getStartDate(), request.getEndDate(),
+                request.getDestinations(), request.getBudget(),
+                request.getTravelStyles(), request.getInterests(),
+                request.getTravelCount(), request.getTravelType()));
     }
 
     @Operation(summary = "生成行程（@Async 异步）", description = "JVM 内异步执行，服务器重启会丢失任务。推荐使用 POST /generate/mq")
@@ -124,7 +127,10 @@ public class MultiAgentController {
                             } catch (Exception e) {
                                 log.warn("[MultiAgentController] Failed to send SSE message: {}", e.getMessage());
                             }
-                        }, request.getStartDate(), request.getEndDate());
+                        }, request.getStartDate(), request.getEndDate(),
+                        request.getDestinations(), request.getBudget(),
+                        request.getTravelStyles(), request.getInterests(),
+                        request.getTravelCount(), request.getTravelType());
                 emitterCompleted.set(true);
                 emitter.complete();
             } catch (Exception e) {

@@ -1,22 +1,30 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted } from 'vue'
+import { ref, computed, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { aiApi } from '@/api/ai'
 import { tripApi } from '@/api/trip'
 import { conversationApi } from '@/api/conversation'
-import { xiaohongshuApi } from '@/api/xiaohongshu'
-import type { XiaohongshuNote } from '@/api/xiaohongshu'
+import { communityApi } from '@/api/community'
+import type { CommunityPostVO } from '@/types/api'
 import { ElMessage, ElDialog } from 'element-plus'
 import type { TripVO, TripDayVO, TripDetailVO, TripGenerationTask } from '@/types/api'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { MagicStick, Check, Loading, Close, Minus, View, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
+import { MagicStick, Check, Loading, Close, Minus, View, ArrowDown, ArrowUp, Plus, MapLocation, Star, ChatDotRound } from '@element-plus/icons-vue'
 
 const router = useRouter()
 const prompt = ref('')
 const loading = ref(false)
 const startDate = ref('')
 const endDate = ref('')
+const destinations = ref<string[]>([])
+const destinationInput = ref('')
+const budget = ref<number | null>(null)
+const travelStyles = ref<string[]>([])
+const interests = ref<string[]>([])
+const travelCount = ref<number | null>(null)
+const travelType = ref('')
+
 const resultTrip = ref<TripVO | null>(null)
 const resultDays = ref<TripDayVO[]>([])
 const generatedConversationId = ref<number | null>(null)
@@ -30,8 +38,12 @@ const agentOutputs = ref<Record<string, string>>({})
 const currentAgent = ref<string | null>(null)
 const agentStatuses = ref<Record<string, 'pending' | 'running' | 'completed' | 'failed' | 'skipped'>>({})
 
-const xhsNotes = ref<XiaohongshuNote[]>([])
+const xhsNotes = ref<any[]>([])
 const xhsLoading = ref(false)
+
+const recommendPosts = ref<CommunityPostVO[]>([])
+const recommendLoading = ref(false)
+const recommendSectionRef = ref<HTMLElement | null>(null)
 
 const workflowStartTime = ref<number | null>(null)
 const agentErrorMessages = ref<Record<string, string>>({})
@@ -73,12 +85,124 @@ const agentNames: Record<string, string> = {
   reflection: '复盘专家'
 }
 
+const styleOptions = [
+  { value: 'relaxed', label: '休闲放松', icon: '☕' },
+  { value: 'adventure', label: '探险刺激', icon: '⛰️' },
+  { value: 'culture', label: '文化探索', icon: '🏛️' },
+  { value: 'shopping', label: '购物血拼', icon: '🛍️' },
+  { value: 'nature', label: '自然风光', icon: '🌿' },
+  { value: 'luxury', label: '奢华享受', icon: '✨' },
+  { value: 'budget', label: '经济实惠', icon: '💰' },
+  { value: 'family', label: '家庭亲子', icon: '👨‍👩‍👧' }
+]
+
+const interestOptions = [
+  { value: 'food', label: '美食', icon: '🍜' },
+  { value: 'history', label: '历史古迹', icon: '🏯' },
+  { value: 'art', label: '艺术展览', icon: '🎨' },
+  { value: 'nature', label: '自然景观', icon: '🌄' },
+  { value: 'shopping', label: '购物', icon: '🛒' },
+  { value: 'nightlife', label: '夜生活', icon: '🌙' },
+  { value: 'sports', label: '运动体验', icon: '⚽' },
+  { value: 'photography', label: '摄影', icon: '📸' },
+  { value: 'adventure', label: '户外探险', icon: '🧗' },
+  { value: 'spa', label: '养生SPA', icon: '🧖' },
+  { value: 'festival', label: '节庆活动', icon: '🎉' },
+  { value: 'theme-park', label: '主题乐园', icon: '🎡' }
+]
+
+const travelTypeOptions = [
+  { value: 'family', label: '家庭出游' },
+  { value: 'couple', label: '情侣约会' },
+  { value: 'solo', label: '独自旅行' },
+  { value: 'friends', label: '朋友结伴' },
+  { value: 'business', label: '商务出差' },
+  { value: 'group', label: '团队旅行' }
+]
+
 let eventSource: EventSource | null = null
 let pollInterval: ReturnType<typeof setInterval> | null = null
 
+function addDestination() {
+  const val = destinationInput.value.trim()
+  if (val && !destinations.value.includes(val)) {
+    destinations.value.push(val)
+    destinationInput.value = ''
+  }
+}
+
+function removeDestination(index: number) {
+  destinations.value.splice(index, 1)
+}
+
+function toggleStyle(style: string) {
+  const index = travelStyles.value.indexOf(style)
+  if (index > -1) {
+    travelStyles.value.splice(index, 1)
+  } else {
+    travelStyles.value.push(style)
+  }
+}
+
+function toggleInterest(interest: string) {
+  const index = interests.value.indexOf(interest)
+  if (index > -1) {
+    interests.value.splice(index, 1)
+  } else {
+    interests.value.push(interest)
+  }
+}
+
+function buildUserPrompt(): string {
+  const parts: string[] = []
+  
+  if (destinations.value.length > 0) {
+    parts.push(`目的地：${destinations.value.join('、')}`)
+  }
+  
+  if (startDate.value && endDate.value) {
+    parts.push(`日期：${startDate.value} ~ ${endDate.value}`)
+  } else if (startDate.value) {
+    parts.push(`出发日期：${startDate.value}`)
+  }
+  
+  if (budget.value) {
+    parts.push(`预算：¥${budget.value.toLocaleString()}`)
+  }
+  
+  if (travelCount.value) {
+    parts.push(`人数：${travelCount.value}人`)
+  }
+  
+  if (travelType.value) {
+    const typeLabel = travelTypeOptions.find(t => t.value === travelType.value)?.label || travelType.value
+    parts.push(`出行类型：${typeLabel}`)
+  }
+  
+  if (travelStyles.value.length > 0) {
+    const styleLabels = travelStyles.value.map(s => styleOptions.find(o => o.value === s)?.label || s)
+    parts.push(`旅行风格：${styleLabels.join('、')}`)
+  }
+  
+  if (interests.value.length > 0) {
+    const interestLabels = interests.value.map(i => interestOptions.find(o => o.value === i)?.label || i)
+    parts.push(`兴趣爱好：${interestLabels.join('、')}`)
+  }
+  
+  if (prompt.value.trim()) {
+    parts.push(`其他需求：${prompt.value.trim()}`)
+  }
+  
+  return parts.join('，')
+}
+
 async function handleGenerate() {
-  if (!prompt.value.trim()) {
-    ElMessage.warning('请输入旅行需求')
+  if (destinations.value.length === 0) {
+    ElMessage.warning('请至少添加一个目的地')
+    return
+  }
+  if (!startDate.value || !endDate.value) {
+    ElMessage.warning('请选择出发日期和返回日期')
     return
   }
 
@@ -103,107 +227,85 @@ async function handleGenerate() {
   })
   expandedAgents.value = new Set(['planner', 'transport', 'dining', 'sightseeing', 'accommodation', 'budget', 'activity', 'reflection'])
 
-  xhsNotes.value = []
-  xhsLoading.value = true
+  recommendPosts.value = []
+  recommendLoading.value = true
 
   try {
-    const convRes = await conversationApi.create({ title: prompt.value.slice(0, 80) })
+    const userPrompt = buildUserPrompt()
+    const convRes = await conversationApi.create({ title: userPrompt.slice(0, 80) })
     generatedConversationId.value = convRes.data.id
 
-    await conversationApi.addMessage(generatedConversationId.value, 'USER', prompt.value)
+    await conversationApi.addMessage(generatedConversationId.value, 'USER', userPrompt)
 
-    searchXiaohongshu(prompt.value)
+    searchRecommendPosts(destinations.value)
 
-    startSSEStream(prompt.value, generatedConversationId.value)
+    startSSEStream(userPrompt, generatedConversationId.value)
   } catch {
     ElMessage.error('生成失败，请重试')
     loading.value = false
   }
 }
 
-async function searchXiaohongshu(keyword: string) {
-  const mockNotes: XiaohongshuNote[] = [
-    {
-      id: 'mock-1',
-      title: `${keyword} 必去景点攻略 | 三天两夜完美行程`,
-      content: `刚从${keyword}回来，整理了这份超详细攻略！包含景点、美食、住宿全攻略，第一次去的一定要收藏！`,
-      coverImage: 'https://picsum.photos/seed/xhs1/400/300',
-      images: [],
-      authorName: '旅行达人小李',
-      authorAvatar: '',
-      likes: 1234,
-      comments: 89,
-      shares: 56,
-      noteUrl: 'https://www.xiaohongshu.com',
-      tags: `${keyword},旅行攻略,景点推荐`
-    },
-    {
-      id: 'mock-2',
-      title: `${keyword} 美食地图 | 本地人推荐的10家老店`,
-      content: `作为一个在${keyword}生活了5年的吃货，今天来给大家盘点一下真正值得排队的老字号店铺...`,
-      coverImage: 'https://picsum.photos/seed/xhs2/400/300',
-      images: [],
-      authorName: '吃货日记',
-      authorAvatar: '',
-      likes: 2567,
-      comments: 234,
-      shares: 189,
-      noteUrl: 'https://www.xiaohongshu.com',
-      tags: `${keyword}美食,探店,老字号`
-    },
-    {
-      id: 'mock-3',
-      title: `${keyword} 民宿推荐 | 这几家美哭了！`,
-      content: `这次去${keyword}住了4家民宿，每一家都很有特色，特别是第二家，清晨推开窗就是山景...`,
-      coverImage: 'https://picsum.photos/seed/xhs3/400/300',
-      images: [],
-      authorName: '民宿种草机',
-      authorAvatar: '',
-      likes: 3421,
-      comments: 167,
-      shares: 423,
-      noteUrl: 'https://www.xiaohongshu.com',
-      tags: `${keyword}民宿,住宿推荐,设计感`
-    },
-    {
-      id: 'mock-4',
-      title: `${keyword} 小众玩法 | 避开人潮的宝藏路线`,
-      content: `不想去景点人挤人？这条小众路线带你发现不一样的${keyword}，随手一拍都是大片！`,
-      coverImage: 'https://picsum.photos/seed/xhs4/400/300',
-      images: [],
-      authorName: '小众旅行家',
-      authorAvatar: '',
-      likes: 1890,
-      comments: 145,
-      shares: 267,
-      noteUrl: 'https://www.xiaohongshu.com',
-      tags: `${keyword},小众景点,拍照打卡`
-    },
-    {
-      id: 'mock-5',
-      title: `带爸妈去${keyword} | 慢节奏舒适游攻略`,
-      content: '带长辈出行最重要的是轻松舒适，这篇攻略包含交通、住宿、餐饮全方面考虑，适合带父母出游参考。',
-      coverImage: 'https://picsum.photos/seed/xhs5/400/300',
-      images: [],
-      authorName: '亲子旅行家',
-      authorAvatar: '',
-      likes: 876,
-      comments: 67,
-      shares: 134,
-      noteUrl: 'https://www.xiaohongshu.com',
-      tags: `${keyword},亲子游,慢旅行`
+async function searchRecommendPosts(keywords: string[]) {
+  recommendLoading.value = true
+  recommendPosts.value = []
+  
+  try {
+    const results: CommunityPostVO[] = []
+    
+    for (const keyword of keywords) {
+      const res = await communityApi.listByDestination(keyword, 0, 3)
+      if (res.data) {
+        results.push(...res.data)
+      }
     }
-  ]
+    
+    if (results.length === 0) {
+      const hotRes = await communityApi.listHot(5)
+      if (hotRes.data) {
+        results.push(...hotRes.data)
+      }
+    }
+    
+    recommendPosts.value = results.slice(0, 6)
+  } catch {
+    const hotRes = await communityApi.listHot(5)
+    if (hotRes.data) {
+      recommendPosts.value = hotRes.data
+    }
+  } finally {
+    recommendLoading.value = false
+    
+    await nextTick()
+    scrollToRecommendSection()
+  }
+}
 
-  await new Promise(resolve => setTimeout(resolve, 800))
-
-  xhsNotes.value = mockNotes
-  xhsLoading.value = false
+function scrollToRecommendSection() {
+  if (recommendSectionRef.value) {
+    recommendSectionRef.value.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start'
+    })
+  }
 }
 
 function startSSEStream(userPrompt: string, conversationId?: number) {
   const token = localStorage.getItem('trip_designer_token')
   const url = '/api/ai/workflow/generate/stream'
+
+  const requestBody = {
+    prompt: userPrompt,
+    conversationId,
+    startDate: startDate.value,
+    endDate: endDate.value,
+    destinations: destinations.value,
+    budget: budget.value,
+    travelStyles: travelStyles.value,
+    interests: interests.value,
+    travelCount: travelCount.value,
+    travelType: travelType.value
+  }
 
   fetch(url, {
     method: 'POST',
@@ -212,7 +314,7 @@ function startSSEStream(userPrompt: string, conversationId?: number) {
       'Accept': 'text/event-stream',
       ...(token ? { 'Authorization': `Bearer ${token}` } : {})
     },
-    body: JSON.stringify({ prompt: userPrompt, conversationId, startDate: startDate.value, endDate: endDate.value })
+    body: JSON.stringify(requestBody)
   })
   .then(response => {
     if (!response.ok) {
@@ -473,13 +575,6 @@ function closeAgentDialog() {
   selectedAgentKey.value = ''
 }
 
-const samplePrompts = [
-  '帮我规划一个东京5日游，喜欢动漫和美食，预算15000元',
-  '巴黎3日游，情侣出行，想去看艺术展和浪漫晚餐，预算10000元',
-  '日本京都+大阪6日游，带老人，节奏慢一点，住舒适型酒店',
-  '泰国清迈7日游，自由行，喜欢户外活动和当地美食，预算8000元',
-]
-
 function openNoteUrl(url: string) {
   if (url) window.open(url, '_blank')
 }
@@ -504,24 +599,41 @@ function disabledEndDate(date: Date) {
         </div>
         <div class="header-text">
           <h1 class="page-title">AI 生成行程</h1>
-          <p class="page-subtitle">描述你的旅行需求，AI 将为你设计完美行程</p>
+          <p class="page-subtitle">填写旅行需求，AI 将为你设计完美行程</p>
         </div>
       </div>
 
       <div class="input-section">
         <div class="section-title">
-          <span>✈️</span>
-          <span>旅行需求</span>
+          <span>📍</span>
+          <span>目的地</span>
         </div>
-        <div class="prompt-wrapper">
-          <el-input
-            v-model="prompt"
-            type="textarea"
-            :rows="4"
-            placeholder="例如：帮我规划一个东京5日游，喜欢动漫和美食，预算15000元..."
-            class="prompt-input"
-          />
-          <div class="prompt-border-glow"></div>
+        <div class="destinations-container">
+          <div class="destinations-input-wrapper">
+            <el-input
+              v-model="destinationInput"
+              placeholder="输入目的地城市，如：东京"
+              class="destination-input"
+              @keyup.enter="addDestination"
+            />
+            <el-button type="primary" size="small" @click="addDestination" class="add-destination-btn">
+              <el-icon><Plus /></el-icon>
+              添加目的地
+            </el-button>
+          </div>
+          <div v-if="destinations.length > 0" class="destinations-tags">
+            <el-tag
+                v-for="(dest, index) in destinations"
+                :key="index"
+                closable
+                @close="removeDestination(index)"
+                class="destination-tag"
+              >
+                <el-icon :size="12"><MapLocation /></el-icon>
+                {{ dest }}
+              </el-tag>
+          </div>
+          <p v-if="destinations.length === 0" class="field-hint">支持添加多个目的地，AI 将规划合理路线</p>
         </div>
 
         <div class="date-section">
@@ -547,18 +659,91 @@ function disabledEndDate(date: Date) {
           </div>
         </div>
 
-        <div class="sample-prompts">
-          <div class="sample-label">试试这些示例：</div>
-          <div class="sample-chips">
-            <div
-              v-for="(s, i) in samplePrompts"
-              :key="i"
-              class="sample-chip"
-              @click="prompt = s"
-            >
-              {{ s }}
-            </div>
+        <div class="info-row">
+          <div class="info-item">
+            <span class="info-label">预算（元）</span>
+            <el-input-number
+              v-model="budget"
+              :min="100"
+              :max="1000000"
+              class="budget-input"
+              placeholder="输入预算"
+            />
           </div>
+          <div class="info-item">
+            <span class="info-label">出行人数</span>
+            <el-input-number
+              v-model="travelCount"
+              :min="1"
+              :max="100"
+              class="count-input"
+              placeholder="人数"
+            />
+          </div>
+          <div class="info-item">
+            <span class="info-label">出行类型</span>
+            <el-select
+              v-model="travelType"
+              class="type-select"
+              placeholder="选择类型"
+            >
+              <el-option
+                v-for="option in travelTypeOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+          </div>
+        </div>
+
+        <div class="section-title">
+          <span>🎭</span>
+          <span>旅行风格</span>
+        </div>
+        <div class="tags-grid">
+          <div
+            v-for="style in styleOptions"
+            :key="style.value"
+            class="tag-item"
+            :class="{ active: travelStyles.includes(style.value) }"
+            @click="toggleStyle(style.value)"
+          >
+            <span class="tag-icon">{{ style.icon }}</span>
+            <span class="tag-label">{{ style.label }}</span>
+          </div>
+        </div>
+
+        <div class="section-title">
+          <span>🎯</span>
+          <span>兴趣爱好</span>
+        </div>
+        <div class="tags-grid">
+          <div
+            v-for="interest in interestOptions"
+            :key="interest.value"
+            class="tag-item"
+            :class="{ active: interests.includes(interest.value) }"
+            @click="toggleInterest(interest.value)"
+          >
+            <span class="tag-icon">{{ interest.icon }}</span>
+            <span class="tag-label">{{ interest.label }}</span>
+          </div>
+        </div>
+
+        <div class="section-title">
+          <span>📝</span>
+          <span>其他需求（可选）</span>
+        </div>
+        <div class="prompt-wrapper">
+          <el-input
+            v-model="prompt"
+            type="textarea"
+            :rows="2"
+            placeholder="如有其他特殊需求，请在此描述..."
+            class="prompt-input"
+          />
+          <div class="prompt-border-glow"></div>
         </div>
 
         <div class="action-row">
@@ -582,44 +767,45 @@ function disabledEndDate(date: Date) {
         </div>
       </div>
 
-      <div v-if="(xhsLoading || xhsNotes.length > 0)" class="xhs-section">
+      <div ref="recommendSectionRef" id="recommend-section" v-if="(recommendLoading || recommendPosts.length > 0)" class="recommend-section">
         <div class="section-title">
-          <span class="xhs-icon">📕</span>
-          <span>小红书旅行推荐</span>
-          <span v-if="xhsLoading" class="xhs-loading">搜索中...</span>
+          <span class="recommend-icon">✨</span>
+          <span>旅行推荐</span>
+          <span v-if="recommendLoading" class="recommend-loading">搜索中...</span>
         </div>
-        <div class="xhs-cards">
-          <div v-if="xhsLoading" class="xhs-skeleton">
+        <div class="recommend-cards">
+          <div v-if="recommendLoading" class="recommend-skeleton">
             <el-skeleton :rows="1" animated style="width: 80%" />
             <el-skeleton :rows="2" animated style="width: 60%" />
           </div>
           <div
-            v-for="note in xhsNotes"
-            :key="note.id"
-            class="xhs-card"
-            @click="openNoteUrl(note.noteUrl)"
+            v-for="post in recommendPosts"
+            :key="post.id"
+            class="recommend-card"
+            @click="router.push(`/community/post/${post.id}`)"
           >
-            <div class="xhs-card-image">
-              <img :src="note.coverImage" :alt="note.title" />
-              <div class="xhs-image-overlay"></div>
+            <div class="recommend-card-image">
+              <img v-if="post.mediaUrls && post.mediaUrls.length > 0" :src="post.mediaUrls[0]" :alt="post.title" />
+              <div v-else class="recommend-card-image-placeholder">
+                <span class="placeholder-icon">🌍</span>
+              </div>
+              <div class="recommend-image-overlay"></div>
             </div>
-            <div class="xhs-card-content">
-              <div class="xhs-card-title">{{ note.title }}</div>
-              <div class="xhs-card-desc">{{ note.content }}</div>
-              <div class="xhs-card-meta">
-                <div class="xhs-author">
-                  <div class="xhs-avatar">👤</div>
-                  <span>{{ note.authorName }}</span>
+            <div class="recommend-card-content">
+              <div class="recommend-card-title">{{ post.title }}</div>
+              <div class="recommend-card-desc">{{ post.content?.substring(0, 80) }}...</div>
+              <div class="recommend-card-meta">
+                <div class="recommend-author">
+                  <div class="recommend-avatar">👤</div>
+                  <span>{{ post.authorEmail?.split('@')[0] }}</span>
                 </div>
-                <div class="xhs-stats">
-                  <span class="xhs-stat">👍 {{ note.likes }}</span>
-                  <span class="xhs-stat">💬 {{ note.comments }}</span>
-                  <span class="xhs-stat">🔗 {{ note.shares }}</span>
+                <div class="recommend-stats">
+                  <span class="recommend-stat"><el-icon :size="12"><Star /></el-icon> {{ post.likeCount }}</span>
+                  <span class="recommend-stat"><el-icon :size="12"><ChatDotRound /></el-icon> {{ post.commentCount }}</span>
                 </div>
               </div>
-              <div v-if="note.tags" class="xhs-card-tags">
-                <span class="xhs-tag">#{{ note.tags.split(',')[0] }}</span>
-                <span v-if="note.tags.split(',').length > 1" class="xhs-tag">#{{ note.tags.split(',')[1] }}</span>
+              <div v-if="post.destination" class="recommend-card-tags">
+                <span class="recommend-tag"><el-icon :size="10"><MapLocation /></el-icon> {{ post.destination }}</span>
               </div>
             </div>
           </div>
@@ -755,7 +941,7 @@ function disabledEndDate(date: Date) {
       <div v-if="!loading && !resultTrip && !aiResponse" class="empty-state">
         <div class="empty-icon">🌍</div>
         <div class="empty-title">开始规划你的旅行</div>
-        <div class="empty-desc">在上方描述你的旅行需求，AI 将为你设计完整行程</div>
+        <div class="empty-desc">填写上方表单，AI 将为你设计完整行程</div>
       </div>
     </div>
 
@@ -783,7 +969,7 @@ function disabledEndDate(date: Date) {
 
 .main-card {
   width: 100%;
-  max-width: 1400px;
+  max-width: 900px;
   background: var(--input-bg);
   backdrop-filter: blur(12px);
   border-radius: 24px;
@@ -868,10 +1054,156 @@ function disabledEndDate(date: Date) {
   margin-bottom: 12px;
 }
 
+.destinations-container {
+  margin-bottom: 20px;
+}
+
+.destinations-input-wrapper {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+:deep(.destination-input .el-input__wrapper) {
+  flex: 1;
+  background: var(--overlay-bg-dark);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+:deep(.destination-input .el-input__inner) {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.destinations-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.destination-tag {
+  background: rgba(var(--primary-rgb), 0.15);
+  border-color: rgba(var(--primary-rgb), 0.3);
+  color: var(--primary-light);
+}
+
+.field-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.date-section {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.date-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.date-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+:deep(.date-picker .el-input__wrapper) {
+  background: var(--overlay-bg-dark);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+:deep(.date-picker .el-input__inner) {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.info-row {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.info-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+:deep(.budget-input .el-input__wrapper),
+:deep(.count-input .el-input__wrapper),
+:deep(.type-select .el-input__wrapper) {
+  background: var(--overlay-bg-dark);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+:deep(.budget-input .el-input__inner),
+:deep(.count-input .el-input__inner),
+:deep(.type-select .el-input__inner) {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.tags-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.tag-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  background: var(--hover-bg);
+  border-radius: 20px;
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.tag-item:hover {
+  border-color: rgba(var(--primary-rgb), 0.3);
+}
+
+.tag-item.active {
+  background: rgba(var(--primary-rgb), 0.15);
+  border-color: rgba(var(--primary-rgb), 0.4);
+}
+
+.tag-icon {
+  font-size: 16px;
+}
+
+.tag-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.tag-item.active .tag-label {
+  color: var(--primary-light);
+}
+
 .prompt-wrapper {
   position: relative;
   border-radius: 12px;
   overflow: hidden;
+  margin-bottom: 16px;
 }
 
 .prompt-border-glow {
@@ -909,74 +1241,9 @@ function disabledEndDate(date: Date) {
   color: var(--text-secondary);
 }
 
-.sample-prompts {
-  margin-top: 12px;
-}
-
-.date-section {
-  display: flex;
-  gap: 16px;
-  margin-top: 12px;
-}
-
-.date-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: 1;
-}
-
-.date-label {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-:deep(.date-picker .el-input__wrapper) {
-  background: var(--overlay-bg-dark);
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-}
-
-:deep(.date-picker .el-input__inner) {
-  color: var(--text-primary);
-  font-size: 14px;
-}
-
-.sample-label {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
-
-.sample-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.sample-chip {
-  padding: 8px 14px;
-  background: var(--hover-bg);
-  border-radius: 20px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  border: 1px solid rgba(var(--primary-rgb), 0.2);
-  transition: all 0.2s;
-}
-
-.sample-chip:hover {
-  background: rgba(var(--primary-rgb), 0.2);
-  color: #a5b4fc;
-  border-color: rgba(var(--primary-rgb), 0.4);
-  transform: translateY(-1px);
-}
-
 .action-row {
   display: flex;
   gap: 12px;
-  margin-top: 16px;
 }
 
 .generate-btn {
@@ -1655,7 +1922,7 @@ function disabledEndDate(date: Date) {
 }
 
 .empty-icon {
-  font-size: 56px;
+  font-size: 48px;
   margin-bottom: 16px;
 }
 
@@ -1671,225 +1938,212 @@ function disabledEndDate(date: Date) {
   color: var(--text-muted);
 }
 
-.xhs-section {
+.add-destination-btn {
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 0 16px;
+}
+
+.recommend-section {
   margin-bottom: 24px;
 }
 
-.xhs-section .section-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.xhs-icon {
-  font-size: 18px;
-}
-
-.xhs-loading {
-  font-size: 12px;
-  color: var(--primary-color);
-  font-weight: 400;
-  margin-left: 8px;
-}
-
-.xhs-cards {
+.recommend-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
-  margin-top: 16px;
 }
 
-.xhs-skeleton {
-  padding: 16px;
-  background: var(--input-bg);
-  border-radius: 14px;
-}
-
-.xhs-card {
-  background: var(--input-bg);
-  border-radius: 14px;
-  overflow: hidden;
+.recommend-card {
   cursor: pointer;
-  transition: all 0.3s;
-  border: 1px solid var(--border-color);
-}
-
-.xhs-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(var(--primary-rgb), 0.3);
-  box-shadow: 0 8px 25px var(--shadow-sm);
-}
-
-.xhs-card-image {
-  width: 100%;
-  height: 160px;
+  border-radius: 14px;
   overflow: hidden;
-  position: relative;
+  border: 1px solid var(--border-color);
+  transition: all 0.2s;
 }
 
-.xhs-card-image img {
+.recommend-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  border-color: rgba(var(--primary-rgb), 0.4);
+}
+
+.recommend-card-image {
+  position: relative;
+  width: 100%;
+  padding-top: 65%;
+}
+
+.recommend-card-image img {
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 0.3s;
 }
 
-.xhs-card:hover .xhs-card-image img {
-  transform: scale(1.05);
+.recommend-card-image-placeholder {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, rgba(var(--primary-rgb), 0.1), rgba(var(--primary-rgb), 0.05));
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.xhs-image-overlay {
+.placeholder-icon {
+  font-size: 32px;
+}
+
+.recommend-image-overlay {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  background: linear-gradient(to top, var(--overlay-bg-dark), transparent);
-  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.3));
 }
 
-.xhs-card-content {
-  padding: 16px;
+.recommend-card-content {
+  padding: 14px;
 }
 
-.xhs-card-title {
+.recommend-card-title {
   font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-bottom: 6px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
-.xhs-card-desc {
+.recommend-card-desc {
   font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.5;
-  margin-bottom: 12px;
+  color: var(--text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.xhs-card-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
   margin-bottom: 10px;
 }
 
-.xhs-author {
+.recommend-card-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.recommend-author {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.xhs-avatar {
-  font-size: 16px;
+.recommend-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(var(--primary-rgb), 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
 }
 
-.xhs-author span {
-  font-size: 12px;
+.recommend-author span {
+  font-size: 11px;
   color: var(--text-muted);
 }
 
-.xhs-stats {
+.recommend-stats {
   display: flex;
   gap: 10px;
 }
 
-.xhs-stat {
+.recommend-stat {
   font-size: 11px;
   color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 3px;
 }
 
-.xhs-card-tags {
+.recommend-card-tags {
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
 }
 
-.xhs-tag {
+.recommend-tag {
   font-size: 11px;
-  color: var(--primary-light);
-  background: rgba(var(--primary-rgb), 0.15);
-  padding: 3px 8px;
-  border-radius: 4px;
+  color: var(--primary-color);
+  background: rgba(var(--primary-rgb), 0.1);
+  padding: 2px 8px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.recommend-skeleton {
+  padding: 14px;
+}
+
+.recommend-loading {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-left: 8px;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+#recommend-section {
+  scroll-margin-top: 80px;
 }
 
 @media (max-width: 768px) {
   .page-container {
-    padding: 12px;
+    padding: 16px;
   }
-
+  
   .main-card {
-    border-radius: 16px;
     padding: 20px;
   }
-
+  
   .page-title {
     font-size: 22px;
   }
-
-  .input-section {
-    padding: 14px;
-  }
-
-  .sample-chips {
+  
+  .date-section {
     flex-direction: column;
-    gap: 6px;
   }
-
-  .sample-chip {
-    font-size: 11px;
-    padding: 7px 12px;
-  }
-
-  .action-row {
+  
+  .info-row {
     flex-direction: column;
-    gap: 10px;
   }
-
-  .generate-btn {
-    width: 100%;
-    height: 46px;
-  }
-
-  .cancel-btn {
-    width: 100%;
-    height: 46px;
-  }
-
+  
   .agents-container {
     grid-template-columns: 1fr;
   }
-
-  .xhs-cards {
-    grid-template-columns: 1fr;
+  
+  .recommend-cards {
+    grid-template-columns: repeat(2, 1fr);
   }
-
-  .progress-bar-wrapper {
-    padding: 12px 14px;
-  }
-
-  .progress-text {
-    font-size: 13px;
-  }
-
-  .result-summary {
+  
+  .action-row {
     flex-direction: column;
-    gap: 10px;
   }
-
-  .activity-row {
-    flex-wrap: wrap;
-  }
-
-  .activity-time {
-    min-width: auto;
+  
+  .generate-btn {
+    flex: none;
   }
 }
 </style>

@@ -130,7 +130,6 @@ public class PlannerAgent extends AbstractAgent {
         String userRequest = context.getUserRequest() != null ? context.getUserRequest() : "";
         String conversationHistory = context.getConversationHistory() != null ? context.getConversationHistory() : "No prior conversation.";
 
-        // 方案1：优先使用 RAG 语义检索的记忆（更精准），回退到全量记忆摘要
         String memoryContext = context.getRagMemoryContext();
         if (memoryContext == null || memoryContext.isBlank()) {
             String preferenceSummary = context.getPreferenceSummary() != null ? context.getPreferenceSummary() : "No user preferences available.";
@@ -143,33 +142,64 @@ public class PlannerAgent extends AbstractAgent {
                     %s""".formatted(preferenceSummary, tripMemorySummary);
         }
 
-        // 方案2：注入目的地知识（RAG 检索的知识库内容）
         String knowledgeContext = context.getRagKnowledgeContext() != null
                 ? context.getRagKnowledgeContext()
                 : "No destination knowledge available.";
 
-        // 方案3：注入用户指定的旅行日期（如果有）
-        String dateContext = "";
+        StringBuilder structuredContext = new StringBuilder();
+        
+        if (context.getDestinations() != null && !context.getDestinations().isEmpty()) {
+            structuredContext.append("\n=== DESTINATIONS ===\n");
+            structuredContext.append("Destinations: ").append(String.join(", ", context.getDestinations())).append("\n");
+        }
+        
         if (context.getStartDate() != null || context.getEndDate() != null) {
-            dateContext = "\n=== TRAVEL DATES (USER SPECIFIED) ===\n";
+            structuredContext.append("\n=== TRAVEL DATES ===\n");
             if (context.getStartDate() != null) {
-                dateContext += "Start Date: " + context.getStartDate() + "\n";
+                structuredContext.append("Start Date: ").append(context.getStartDate()).append("\n");
             }
             if (context.getEndDate() != null) {
-                dateContext += "End Date: " + context.getEndDate() + "\n";
+                structuredContext.append("End Date: ").append(context.getEndDate()).append("\n");
             }
-            dateContext += "IMPORTANT: Use these exact dates when creating the trip. ";
             if (context.getStartDate() != null && context.getEndDate() != null) {
                 long days = java.time.temporal.ChronoUnit.DAYS.between(context.getStartDate(), context.getEndDate()) + 1;
-                dateContext += "This is a " + days + "-day trip.\n";
+                structuredContext.append("Duration: ").append(days).append(" days\n");
             }
+        }
+        
+        if (context.getBudget() != null) {
+            structuredContext.append("\n=== BUDGET ===\n");
+            structuredContext.append("Total Budget: ¥").append(context.getBudget()).append("\n");
+        }
+        
+        if (context.getTravelStyles() != null && !context.getTravelStyles().isEmpty()) {
+            structuredContext.append("\n=== TRAVEL STYLE ===\n");
+            structuredContext.append("Styles: ").append(String.join(", ", context.getTravelStyles())).append("\n");
+        }
+        
+        if (context.getInterests() != null && !context.getInterests().isEmpty()) {
+            structuredContext.append("\n=== INTERESTS ===\n");
+            structuredContext.append("Interests: ").append(String.join(", ", context.getInterests())).append("\n");
+        }
+        
+        if (context.getTravelCount() != null) {
+            structuredContext.append("\n=== TRAVEL COUNT ===\n");
+            structuredContext.append("Number of Travelers: ").append(context.getTravelCount()).append("\n");
+        }
+        
+        if (context.getTravelType() != null && !context.getTravelType().isBlank()) {
+            structuredContext.append("\n=== TRAVEL TYPE ===\n");
+            structuredContext.append("Type: ").append(context.getTravelType()).append("\n");
         }
 
         return """
                 === CONVERSATION HISTORY ===
                 %s
 
-                Here is the user's travel request:
+                === STRUCTURED TRAVEL REQUEST ===
+                %s
+
+                Additional notes from user:
                 %s
 
                 === PERSONALIZATION CONTEXT (RAG-enhanced) ===
@@ -177,14 +207,13 @@ public class PlannerAgent extends AbstractAgent {
 
                 === DESTINATION KNOWLEDGE (RAG-retrieved, use for accurate recommendations) ===
                 %s
-                %s
 
                 Analyze this request and provide a structured plan for the other agents to follow.
                 Take user preferences and past experiences into account when planning.
                 Use destination knowledge to provide accurate, up-to-date recommendations.
                 If conversation history exists, use it to understand context and follow up on prior requests.
-                If specific travel dates are provided above, ALWAYS use those dates when creating the trip.
-                """.formatted(conversationHistory, userRequest, memoryContext, knowledgeContext, dateContext);
+                Always use the structured data above when creating the trip.
+                """.formatted(conversationHistory, structuredContext, userRequest, memoryContext, knowledgeContext);
     }
 
     /**

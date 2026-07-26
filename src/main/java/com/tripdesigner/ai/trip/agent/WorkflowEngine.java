@@ -22,6 +22,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -190,24 +191,32 @@ public class WorkflowEngine {
      */
     public WorkflowResult streamExecute(Long userId, String userEmail, Long givenConversationId, 
                                         String userRequest, Consumer<SseMessage> contentCallback,
-                                        LocalDate startDate, LocalDate endDate) {
+                                        LocalDate startDate, LocalDate endDate,
+                                        List<String> destinations, BigDecimal budget,
+                                        List<String> travelStyles, List<String> interests,
+                                        Integer travelCount, String travelType) {
         SetupResult setup = setupService.setup(userId, givenConversationId, userRequest);
         Long convId = setup.conversationId();
         Long sessionId = setup.sessionId();
 
-        return streamExecuteCore(userId, userEmail, userRequest, convId, sessionId, contentCallback, startDate, endDate);
+        return streamExecuteCore(userId, userEmail, userRequest, convId, sessionId, contentCallback, 
+                startDate, endDate, destinations, budget, travelStyles, interests, travelCount, travelType);
     }
 
     /**
      * 执行完整的多人协作工作流，生成旅行计划。
      */
     public WorkflowResult execute(Long userId, String userEmail, Long givenConversationId, String userRequest,
-                                  LocalDate startDate, LocalDate endDate) {
+                                  LocalDate startDate, LocalDate endDate,
+                                  List<String> destinations, BigDecimal budget,
+                                  List<String> travelStyles, List<String> interests,
+                                  Integer travelCount, String travelType) {
         SetupResult setup = setupService.setup(userId, givenConversationId, userRequest);
         Long convId = setup.conversationId();
         Long sessionId = setup.sessionId();
 
-        return executeCore(userId, userEmail, userRequest, convId, sessionId, startDate, endDate);
+        return executeCore(userId, userEmail, userRequest, convId, sessionId, 
+                startDate, endDate, destinations, budget, travelStyles, interests, travelCount, travelType);
     }
 
     /**
@@ -223,21 +232,25 @@ public class WorkflowEngine {
      */
     public WorkflowResult executeWithExistingSession(Long userId, String userEmail,
                                                      Long convId, Long sessionId, String userRequest) {
-        return executeCore(userId, userEmail, userRequest, convId, sessionId, null, null);
+        return executeCore(userId, userEmail, userRequest, convId, sessionId, null, null,
+                null, null, null, null, null, null);
     }
 
     /**
      * 工作流核心执行逻辑（Phase 2-5），被 execute 和 executeWithExistingSession 共用。
      */
     private WorkflowResult executeCore(Long userId, String userEmail, String userRequest,
-                                       Long convId, Long sessionId, LocalDate startDate, LocalDate endDate) {
+                                       Long convId, Long sessionId, LocalDate startDate, LocalDate endDate,
+                                       List<String> destinations, BigDecimal budget,
+                                       List<String> travelStyles, List<String> interests,
+                                       Integer travelCount, String travelType) {
         cancelFlags.put(sessionId, new AtomicBoolean(false));
 
         try {
             log.info("[WorkflowEngine] Starting workflow for user={}, conversation={}", userId, convId);
 
-            // 构建 Agent 共享上下文（包含用户偏好、记忆摘要和对话历史）
-            AgentContext context = buildContext(userId, userEmail, userRequest, convId, startDate, endDate);
+            AgentContext context = buildContext(userId, userEmail, userRequest, convId, startDate, endDate,
+                    destinations, budget, travelStyles, interests, travelCount, travelType);
             // 设置当前 context，供 TripPlanningTools 回调时同步 tripId
             this.currentContext = context;
             // 清空 ThreadLocal，避免上一轮残留
@@ -285,13 +298,17 @@ public class WorkflowEngine {
      */
     private WorkflowResult streamExecuteCore(Long userId, String userEmail, String userRequest,
                                              Long convId, Long sessionId, Consumer<SseMessage> contentCallback,
-                                             LocalDate startDate, LocalDate endDate) {
+                                             LocalDate startDate, LocalDate endDate,
+                                             List<String> destinations, BigDecimal budget,
+                                             List<String> travelStyles, List<String> interests,
+                                             Integer travelCount, String travelType) {
         cancelFlags.put(sessionId, new AtomicBoolean(false));
 
         try {
             log.info("[WorkflowEngine] Starting streaming workflow for user={}, conversation={}", userId, convId);
 
-            AgentContext context = buildContext(userId, userEmail, userRequest, convId, startDate, endDate);
+            AgentContext context = buildContext(userId, userEmail, userRequest, convId, startDate, endDate,
+                    destinations, budget, travelStyles, interests, travelCount, travelType);
             this.currentContext = context;
             currentTripId.remove();
 
@@ -593,13 +610,22 @@ public class WorkflowEngine {
      * @return 构建好的 AgentContext
      */
     private AgentContext buildContext(Long userId, String userEmail, String userRequest, Long convId,
-                                      LocalDate startDate, LocalDate endDate) {
+                                      LocalDate startDate, LocalDate endDate,
+                                      List<String> destinations, BigDecimal budget,
+                                      List<String> travelStyles, List<String> interests,
+                                      Integer travelCount, String travelType) {
         AgentContext context = new AgentContext();
         context.setUserId(userId);
         context.setUserEmail(userEmail);
         context.setUserRequest(userRequest);
         context.setStartDate(startDate);
         context.setEndDate(endDate);
+        context.setDestinations(destinations);
+        context.setBudget(budget);
+        context.setTravelStyles(travelStyles);
+        context.setInterests(interests);
+        context.setTravelCount(travelCount);
+        context.setTravelType(travelType);
         context.setPreferenceSummary(memoryAppService.getPreferenceSummary(userId));
         context.setTripMemorySummary(memoryAppService.getTripMemorySummary(userId));
         context.setConversationHistory(buildConversationHistory(convId));

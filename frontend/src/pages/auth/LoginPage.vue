@@ -222,6 +222,7 @@ async function handleLogin() {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
   transition: all var(--transition-fast);
+  width: 100%;
 }
 
 .input-wrapper:focus-within {
@@ -237,24 +238,37 @@ async function handleLogin() {
   transform: translateY(-50%);
   color: var(--text-muted);
   z-index: 1;
+  pointer-events: none;
 }
 
 :deep(.el-input__wrapper) {
   background: transparent !important;
   box-shadow: none !important;
   border: none !important;
-  padding-left: 40px;
+  padding-left: 40px !important;
+  padding-right: 40px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
 }
 
 :deep(.el-input__inner) {
   background: transparent !important;
   color: var(--text-primary) !important;
-  font-size: 15px;
-  height: 48px;
+  font-size: 15px !important;
+  height: 48px !important;
+  line-height: 48px !important;
 }
 
 :deep(.el-input__placeholder) {
   color: var(--text-muted) !important;
+}
+
+:deep(.el-input__suffix) {
+  right: 0 !important;
+  width: 40px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
 }
 
 .login-error {

@@ -9,6 +9,8 @@ import com.tripdesigner.common.security.JwtUtil;
 import com.tripdesigner.user.domain.User;
 import com.tripdesigner.user.domain.UserRepository;
 import io.jsonwebtoken.Claims;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -29,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class AuthAppService {
+    private static final Logger log = LoggerFactory.getLogger(AuthAppService.class);
     private final UserRepository userRepo;
     private final JwtUtil jwt;
     private final RefreshTokenRepository refreshRepo;
@@ -59,13 +62,23 @@ public class AuthAppService {
     @Transactional
     public TokenResponse login(String email, String password) {
         User user = userRepo.findByEmail(email)
-                .orElseThrow(() -> new BizException(ResultCode.AUTH_INVALID_CREDENTIALS));
+                .orElseThrow(() -> {
+                    log.warn("Login failed: user not found for email={}", email);
+                    return new BizException(ResultCode.AUTH_INVALID_CREDENTIALS);
+                });
         if (!user.isActive()) {
+            log.warn("Login failed: user disabled for email={}", email);
             throw new BizException(ResultCode.USER_DISABLED);
         }
-        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+        String storedHash = user.getPasswordHash();
+        boolean passwordMatches = passwordEncoder.matches(password, storedHash);
+        if (!passwordMatches) {
+            log.warn("Login failed: password mismatch for email={}, hashLength={}, hashStartsWithBCrypt={}", 
+                    email, storedHash != null ? storedHash.length() : 0, 
+                    storedHash != null && (storedHash.startsWith("$2a$") || storedHash.startsWith("$2b$") || storedHash.startsWith("$2y$")));
             throw new BizException(ResultCode.AUTH_INVALID_CREDENTIALS);
         }
+        log.debug("Login succeeded for email={}", email);
         return issueTokens(user);
     }
 
