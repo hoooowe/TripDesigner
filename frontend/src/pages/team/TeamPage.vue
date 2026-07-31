@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { teamApi } from '@/api/team'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { TravelTeamVO, TeamApplicationVO, CreateTeamRequest } from '@/types/api'
@@ -8,6 +8,7 @@ import { Plus, User, Delete, View, Search, Check, Close, Calendar, MapLocation }
 import dayjs from 'dayjs'
 
 const router = useRouter()
+const route = useRoute()
 
 const teams = ref<TravelTeamVO[]>([])
 const myApplications = ref<TeamApplicationVO[]>([])
@@ -35,8 +36,13 @@ const searchStartDate = ref('')
 const searchEndDate = ref('')
 const matchedTeams = ref<TravelTeamVO[]>([])
 
-onMounted(() => {
-  loadTeams()
+onMounted(async () => {
+  await loadTeams()
+  if (route.query.destination) {
+    searchDestination.value = String(route.query.destination)
+    searchStartDate.value = String(route.query.startDate || '')
+    searchEndDate.value = String(route.query.endDate || '')
+  }
 })
 
 async function loadTeams() {

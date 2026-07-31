@@ -7,11 +7,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { MultimodalUploadVO } from '@/types/api'
 import { Upload, Picture, MagicStick, Delete, View } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
+import AsyncState from '@/components/common/AsyncState.vue'
 
 const router = useRouter()
 
 const uploads = ref<MultimodalUploadVO[]>([])
 const loading = ref(false)
+const loadError = ref('')
 const uploading = ref(false)
 const generatingId = ref<number | null>(null)
 
@@ -25,9 +27,12 @@ onMounted(() => {
 
 async function loadUploads() {
   loading.value = true
+  loadError.value = ''
   try {
     const res = await multimodalApi.list()
     uploads.value = res.data
+  } catch (error: any) {
+    loadError.value = error?.message || '上传记录加载失败，请稍后重试'
   } finally {
     loading.value = false
   }
@@ -208,12 +213,14 @@ function extractTags(upload: MultimodalUploadVO): string[] {
       <span>我的上传记录</span>
     </div>
 
-    <div v-loading="loading">
-      <div v-if="uploads.length === 0" class="empty-state">
+    <AsyncState :loading="loading" :error="loadError" :empty="uploads.length === 0" @retry="loadUploads">
+      <template #empty>
+      <div class="empty-state">
         <el-empty description="还没有上传记录" />
       </div>
+      </template>
 
-      <div v-else class="upload-grid">
+      <div class="upload-grid">
         <div v-for="upload in uploads" :key="upload.id" class="upload-item">
           <div class="item-header">
             <el-tag :type="getStatusType(upload.status)" effect="dark" size="small">
@@ -281,7 +288,7 @@ function extractTags(upload: MultimodalUploadVO): string[] {
           </div>
         </div>
       </div>
-    </div>
+    </AsyncState>
   </div>
 </template>
 

@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { experienceApi } from '@/api/experience'
 import { tripApi } from '@/api/trip'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { ExperienceVO, CreateExperienceRequest, TripVO } from '@/types/api'
 import { Plus, Delete, Edit, Star } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
+import AsyncState from '@/components/common/AsyncState.vue'
 
 const experiences = ref<ExperienceVO[]>([])
+const route = useRoute()
 const trips = ref<TripVO[]>([])
 const loading = ref(false)
+const loadError = ref('')
 
 const showForm = ref(false)
 const editingId = ref<number | null>(null)
@@ -24,8 +28,9 @@ const form = ref<CreateExperienceRequest>({
   mediaUrls: [],
 })
 
-onMounted(async () => {
+async function loadData() {
   loading.value = true
+  loadError.value = ''
   try {
     const [expRes, tripRes] = await Promise.all([
       experienceApi.list(),
@@ -33,10 +38,19 @@ onMounted(async () => {
     ])
     experiences.value = expRes.data
     trips.value = tripRes.data
+    const tripId = Number(route.query.tripId)
+    if (tripId) {
+      openCreate()
+      form.value.tripId = tripId
+    }
+  } catch (error: any) {
+    loadError.value = error?.message || '旅行体验加载失败，请稍后重试'
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(loadData)
 
 function openCreate() {
   editingId.value = null
@@ -95,9 +109,12 @@ async function save() {
 
 async function loadExperiences() {
   loading.value = true
+  loadError.value = ''
   try {
     const res = await experienceApi.list()
     experiences.value = res.data
+  } catch (error: any) {
+    loadError.value = error?.message || '旅行体验加载失败，请稍后重试'
   } finally {
     loading.value = false
   }
@@ -157,8 +174,15 @@ function getStatusLabel(status: string) {
       </div>
     </div>
 
-    <div v-loading="loading" class="experiences-section">
-      <div v-if="experiences.length === 0" class="empty-state">
+    <AsyncState
+      class="experiences-section"
+      :loading="loading"
+      :error="loadError"
+      :empty="experiences.length === 0"
+      @retry="loadData"
+    >
+      <template #empty>
+      <div class="empty-state">
         <div class="empty-icon">
           <Star :size="64" color="var(--text-muted)" />
         </div>
@@ -166,8 +190,9 @@ function getStatusLabel(status: string) {
         <p class="empty-desc">分享你的旅行故事，记录难忘的时刻</p>
         <el-button type="primary" :icon="Plus" class="empty-btn" @click="openCreate">创建第一个体验</el-button>
       </div>
+      </template>
 
-      <div v-else class="experience-grid">
+      <div class="experience-grid">
         <div
           v-for="(exp, index) in experiences"
           :key="exp.id"
@@ -212,7 +237,7 @@ function getStatusLabel(status: string) {
           </div>
         </div>
       </div>
-    </div>
+    </AsyncState>
 
     <el-dialog v-model="showForm" :title="editingId ? '编辑体验' : '新建体验'" width="540px" class="create-dialog">
       <el-form :model="form" label-width="80px" class="create-form">

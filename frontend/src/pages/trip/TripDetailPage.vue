@@ -6,7 +6,7 @@ import { weatherApi } from '@/api/weather'
 import { shareApi } from '@/api/share'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { CreateTripDayRequest, CreateTripActivityRequest, WeatherInfo, TripShareVO, CreateShareRequest } from '@/types/api'
-import { Plus, Delete, Edit, ArrowLeft, MagicStick, Check, Close, ArrowDown, ArrowRight, Share, Sunny, MapLocation, Calendar, Wallet, Download } from '@element-plus/icons-vue'
+import { Plus, Delete, Edit, ArrowLeft, MagicStick, Check, Close, ArrowDown, ArrowRight, Share, Sunny, MapLocation, Calendar, Wallet, Download, TrendCharts, UserFilled, Location, Notebook } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 
 interface RouteProps {
@@ -114,10 +114,16 @@ async function revokeShare(shareId: number) {
   }
 }
 
-function copyShareLink(token: string) {
+async function copyShareLink(token: string) {
   const url = `${window.location.origin}/shared/${token}`
-  navigator.clipboard.writeText(url)
-  ElMessage.success('链接已复制到剪贴板')
+  try {
+    await navigator.clipboard.writeText(url)
+    ElMessage.success('链接已复制到剪贴板')
+  } catch {
+    await ElMessageBox.alert(url, '自动复制失败，请手动复制', {
+      confirmButtonText: '我知道了',
+    })
+  }
 }
 
 async function downloadFile(blob: Blob, filename: string) {
@@ -333,6 +339,28 @@ watch(() => tripId.value, async (newId) => {
         <el-button v-if="editMode" :icon="Close" class="action-btn danger" @click="editMode = false">取消</el-button>
       </div>
     </div>
+
+    <nav v-if="trip.currentTrip" class="trip-service-actions" aria-label="行程关联服务">
+      <span class="service-label">继续安排</span>
+      <el-button
+        :icon="TrendCharts"
+        @click="$router.push({ path: '/price-monitors', query: { tripId, destination: trip.currentTrip.destinationName } })"
+      >
+        设置价格提醒
+      </el-button>
+      <el-button
+        :icon="UserFilled"
+        @click="$router.push({ path: '/teams', query: { destination: trip.currentTrip.destinationName, startDate: trip.currentTrip.startDate, endDate: trip.currentTrip.endDate } })"
+      >
+        寻找旅伴
+      </el-button>
+      <el-button :icon="Location" @click="$router.push({ path: '/checkins', query: { tripId } })">
+        记录打卡
+      </el-button>
+      <el-button :icon="Notebook" @click="$router.push({ path: '/experiences', query: { tripId } })">
+        写旅行体验
+      </el-button>
+    </nav>
 
     <div class="content-wrapper">
       <div class="main-content">
@@ -611,6 +639,26 @@ watch(() => tripId.value, async (newId) => {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.trip-service-actions {
+  max-width: 900px;
+  margin: -4px auto 20px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+}
+
+.service-label {
+  margin-right: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .action-btn {

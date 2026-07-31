@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tripdesigner.ai.rag.DestinationKnowledgeService;
 import com.tripdesigner.ai.rag.RagMemoryService;
 import com.tripdesigner.ai.trip.workflow.WorkflowSessionRepository;
+import com.tripdesigner.ai.trip.workflow.WorkflowSession;
+import com.tripdesigner.ai.trip.workflow.WorkflowStatus;
 import com.tripdesigner.ai.trip.workflow.WorkflowStep;
 import com.tripdesigner.ai.trip.workflow.WorkflowStepRepository;
 import com.tripdesigner.common.exception.BizException;
@@ -23,6 +25,7 @@ import org.mockito.quality.Strictness;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -142,6 +145,32 @@ class WorkflowEngineTest {
         verify(memoryAppService, never()).saveTripMemory(any(), any());
     }
 
+    @Test
+    void cancel_rejects_workflow_owned_by_another_user() {
+        WorkflowEngine engine = buildEngine();
+        when(sessionRepo.findById(9L)).thenReturn(Optional.of(WorkflowSession.builder()
+                .id(9L)
+                .userId(2L)
+                .status(WorkflowStatus.RUNNING)
+                .build()));
+
+        assertThrows(BizException.class, () -> engine.cancel(9L, 1L));
+        verify(sessionRepo, never()).updateStatus(eq(9L), eq(WorkflowStatus.CANCELLED), any());
+    }
+
+    @Test
+    void getWorkflowDetails_rejects_workflow_owned_by_another_user() {
+        WorkflowEngine engine = buildEngine();
+        when(sessionRepo.findById(9L)).thenReturn(Optional.of(WorkflowSession.builder()
+                .id(9L)
+                .userId(2L)
+                .status(WorkflowStatus.RUNNING)
+                .build()));
+
+        assertThrows(BizException.class, () -> engine.getWorkflowDetails(9L, 1L));
+        verify(stepRepo, never()).findBySessionId(any());
+    }
+
     private WorkflowEngine buildEngine(AbstractAgent... agents) {
         com.tripdesigner.ai.trip.config.WorkflowProperties props = new com.tripdesigner.ai.trip.config.WorkflowProperties();
         props.setSkipOnFailure("");
@@ -193,4 +222,3 @@ class WorkflowEngineTest {
         return agent;
     }
 }
-

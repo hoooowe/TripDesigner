@@ -6,11 +6,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { PreferenceVO, TripMemoryVO, TripVO } from '@/types/api'
 import { Plus, Delete, Edit } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
+import AsyncState from '@/components/common/AsyncState.vue'
 
 const preferences = ref<PreferenceVO[]>([])
 const memories = ref<TripMemoryVO[]>([])
 const trips = ref<TripVO[]>([])
 const loading = ref(false)
+const loadError = ref('')
 
 const activeTab = ref('preferences')
 
@@ -18,7 +20,7 @@ const showPrefForm = ref(false)
 const editingPrefId = ref<number | null>(null)
 const prefForm = ref({
   category: '',
-  preference: {} as Record<string, unknown>,
+  preferenceText: '{}',
   source: 'MANUAL',
 })
 
@@ -30,8 +32,9 @@ const memForm = ref({
   tags: [] as string[],
 })
 
-onMounted(async () => {
+async function loadAll() {
   loading.value = true
+  loadError.value = ''
   try {
     const [prefRes, memRes, tripRes] = await Promise.all([
       memoryApi.listPreferences(),
@@ -41,16 +44,20 @@ onMounted(async () => {
     preferences.value = prefRes.data
     memories.value = memRes.data
     trips.value = tripRes.data
+  } catch {
+    loadError.value = '偏好与旅行记忆暂时无法加载，请检查网络后重试。'
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(loadAll)
 
 function openPrefCreate() {
   editingPrefId.value = null
   prefForm.value = {
     category: '',
-    preference: {},
+    preferenceText: '{}',
     source: 'MANUAL',
   }
   showPrefForm.value = true
@@ -60,7 +67,7 @@ function openPrefEdit(pref: PreferenceVO) {
   editingPrefId.value = pref.id
   prefForm.value = {
     category: pref.category,
-    preference: pref.data,
+    preferenceText: JSON.stringify(pref.data, null, 2),
     source: pref.source,
   }
   showPrefForm.value = true
@@ -72,12 +79,29 @@ async function savePreference() {
     return
   }
 
+  let preference: Record<string, unknown>
   try {
+    const parsed = JSON.parse(prefForm.value.preferenceText)
+    if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
+      throw new Error('preference must be an object')
+    }
+    preference = parsed as Record<string, unknown>
+  } catch {
+    ElMessage.warning('偏好数据必须是有效的 JSON 对象')
+    return
+  }
+
+  try {
+    const payload = {
+      category: prefForm.value.category,
+      preference,
+      source: prefForm.value.source,
+    }
     if (editingPrefId.value) {
-      await memoryApi.savePreference(prefForm.value)
+      await memoryApi.savePreference(payload)
       ElMessage.success('偏好已更新')
     } else {
-      await memoryApi.savePreference(prefForm.value)
+      await memoryApi.savePreference(payload)
       ElMessage.success('偏好已保存')
     }
     showPrefForm.value = false
@@ -168,6 +192,14 @@ function getMemoryTypeColor(type: string) {
   return map[type] || 'var(--text-muted)'
 }
 
+function getPreferenceSourceLabel(source: string) {
+  const labels: Record<string, string> = {
+    MANUAL: '手动添加',
+    AI_DISCOVERED: 'AI 自动发现',
+  }
+  return labels[source] || source
+}
+
 function getTripName(tripId: number) {
   return trips.value.find(t => t.id === tripId)?.title || `行程 #${tripId}`
 }
@@ -196,7 +228,13 @@ const prefCategories = [
       </div>
     </div>
 
-    <el-tabs v-model="activeTab" type="border-card" class="pref-tabs">
+    <div class="memory-notice" role="note">
+      <strong>AI 如何使用这些信息</strong>
+      <span>规划行程时会参考这里的偏好与旅行记忆。每条偏好都会标明来源，你可以随时编辑或删除。</span>
+    </div>
+
+    <AsyncState :loading="loading" :error="loadError" @retry="loadAll">
+      <el-tabs v-model="activeTab" type="border-card" class="pref-tabs">
       <el-tab-pane label="用户偏好" name="preferences">
         <div class="section-header">
           <p class="section-desc">设置你的旅行偏好，AI 会在规划时为你个性化推荐</p>
@@ -221,7 +259,7 @@ const prefCategories = [
                 <el-tag :type="pref.category === 'FOOD' ? 'warning' : pref.category === 'BUDGET' ? 'primary' : 'info'" effect="light" class="category-tag">
                   {{ prefCategories.find(c => c.value === pref.category)?.label || pref.category }}
                 </el-tag>
-                <span class="pref-source">{{ pref.source }}</span>
+                <span class="pref-source">{{ getPreferenceSourceLabel(pref.source) }}</span>
               </div>
               <div class="pref-actions">
                 <el-button :icon="Edit" link size="small" class="action-btn" @click="openPrefEdit(pref)">编辑</el-button>
@@ -270,7 +308,8 @@ const prefCategories = [
           </div>
         </div>
       </el-tab-pane>
-    </el-tabs>
+      </el-tabs>
+    </AsyncState>
 
     <el-dialog v-model="showPrefForm" :title="editingPrefId ? '编辑偏好' : '添加偏好'" width="520px" class="pref-dialog">
       <el-form :model="prefForm" label-width="80px" class="create-form">
@@ -281,12 +320,13 @@ const prefCategories = [
         </el-form-item>
         <el-form-item label="偏好数据">
           <el-input
-            v-model="prefForm.preference"
+            v-model="prefForm.preferenceText"
             type="textarea"
             :rows="6"
-            placeholder="JSON 格式，例如：{ '辣度': '微辣', '偏好': ['日料', '川菜'] }"
+            placeholder='JSON 格式，例如：{"辣度":"微辣","偏好":["日料","川菜"]}'
             class="form-input"
           />
+          <div class="field-help">请输入 JSON 对象；格式不正确时不会提交。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -352,6 +392,31 @@ const prefCategories = [
 .page-subtitle {
   font-size: 14px;
   color: var(--text-muted);
+}
+
+.memory-notice {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  color: var(--text-secondary);
+  background: rgba(var(--primary-rgb), 0.08);
+  border: 1px solid rgba(var(--primary-rgb), 0.18);
+  border-radius: 12px;
+  line-height: 1.6;
+}
+
+.memory-notice strong {
+  flex: 0 0 auto;
+  color: var(--text-primary);
+}
+
+.field-help {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .pref-tabs {

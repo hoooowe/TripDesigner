@@ -7,11 +7,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { CommunityPostVO, CreatePostRequest } from '@/types/api'
 import { Plus, ChatDotRound, Star, View, Delete, Edit, Search } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
+import AsyncState from '@/components/common/AsyncState.vue'
 
 const router = useRouter()
 
 const posts = ref<CommunityPostVO[]>([])
 const loading = ref(false)
+const loadError = ref('')
 const page = ref(0)
 const size = 10
 const total = ref(0)
@@ -34,6 +36,7 @@ onMounted(() => {
 
 async function loadPosts() {
   loading.value = true
+  loadError.value = ''
   try {
     if (activeTab.value === 'latest') {
       const res = await communityApi.listPosts(page.value, size)
@@ -52,6 +55,8 @@ async function loadPosts() {
       posts.value = res.data
       total.value = res.data.length
     }
+  } catch (error: any) {
+    loadError.value = error?.message || '社区内容加载失败，请稍后重试'
   } finally {
     loading.value = false
   }
@@ -63,10 +68,13 @@ async function searchByDestination() {
     return
   }
   loading.value = true
+  loadError.value = ''
   try {
     const res = await communityApi.listByDestination(searchDestination.value.trim(), page.value, size)
     posts.value = res.data
     total.value = res.data.length
+  } catch (error: any) {
+    loadError.value = error?.message || '搜索失败，请稍后重试'
   } finally {
     loading.value = false
   }
@@ -213,8 +221,9 @@ function formatDate(date: string) {
       </div>
     </div>
 
-    <div v-loading="loading">
-      <div v-if="posts.length === 0" class="empty-state">
+    <AsyncState :loading="loading" :error="loadError" :empty="posts.length === 0" @retry="loadPosts">
+      <template #empty>
+      <div class="empty-state">
         <div class="empty-icon-wrapper">
           <Edit :size="48" color="var(--text-muted)" />
         </div>
@@ -222,8 +231,9 @@ function formatDate(date: string) {
         <div class="empty-desc">分享你的旅行故事，成为社区的第一位创作者</div>
         <el-button type="primary" :icon="Plus" class="empty-btn" @click="openCreate">发布第一篇游记</el-button>
       </div>
+      </template>
 
-      <div v-else class="post-list">
+      <div class="post-list">
         <div v-for="post in posts" :key="post.id" class="post-card">
           <div class="post-main" @click="viewPost(post)">
             <div class="post-header">
@@ -310,7 +320,7 @@ function formatDate(date: string) {
           @current-change="(p: number) => { page = p - 1; loadPosts() }"
         />
       </div>
-    </div>
+    </AsyncState>
 
     <el-dialog v-model="showDialog" title="发布游记" width="600px" class="dark-dialog">
       <el-form :model="form" label-width="80px">

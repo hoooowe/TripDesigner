@@ -16,6 +16,7 @@ import java.util.Optional;
 public interface WorkflowSessionRepository {
     WorkflowSession save(WorkflowSession session);
     Optional<WorkflowSession> findById(Long id);
+    Optional<WorkflowSession> findLatestActiveByUserId(Long userId);
     void updateStatus(Long id, WorkflowStatus status, String errorMessage);
     void complete(Long id, Instant completedAt);
     void deleteByConversationId(Long conversationId);

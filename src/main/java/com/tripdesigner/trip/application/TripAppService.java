@@ -260,6 +260,13 @@ public class TripAppService {
 
     @Transactional
     public TripDayVo findOrCreateDayForTrip(Long tripId, Long userId, Integer dayNumber) {
+        return findOrCreateDayForTrip(tripId, userId, dayNumber, null, null, null);
+    }
+
+    @Transactional
+    public TripDayVo findOrCreateDayForTrip(Long tripId, Long userId, Integer dayNumber,
+                                             LocalDate requestedDate, String requestedTitle,
+                                             String requestedDescription) {
         Trip trip = tripRepo.findById(tripId)
                 .orElseThrow(() -> new BizException(ResultCode.TRIP_NOT_FOUND));
         verifyOwner(trip.getUserId(), userId);
@@ -271,9 +278,13 @@ public class TripAppService {
             }
         }
 
-        LocalDate date = trip.getStartDate().plusDays(dayNumber - 1);
-        String title = "第" + dayNumber + "天";
-        return addDayForTrip(tripId, userId, dayNumber, date, title, null);
+        LocalDate date = requestedDate != null
+                ? requestedDate
+                : trip.getStartDate().plusDays(dayNumber - 1);
+        String title = requestedTitle != null && !requestedTitle.isBlank()
+                ? requestedTitle
+                : "第" + dayNumber + "天";
+        return addDayForTrip(tripId, userId, dayNumber, date, title, requestedDescription);
     }
 
     @Transactional

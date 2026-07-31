@@ -236,6 +236,34 @@ export interface TripGenerationTask {
   updatedAt: string
 }
 
+export interface WorkflowSessionVO {
+  id: number
+  conversationId: number
+  userId: number
+  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
+  errorMessage: string | null
+  createdAt: string
+  updatedAt: string
+  completedAt: string | null
+}
+
+export interface WorkflowStepVO {
+  id: number
+  sessionId: number
+  agentName: string
+  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'
+  outputResult: string | null
+  errorMessage: string | null
+  iteration: number
+  startedAt: string | null
+  completedAt: string | null
+}
+
+export interface WorkflowDetailsVO {
+  session: WorkflowSessionVO
+  steps: WorkflowStepVO[]
+}
+
 // Weather
 export interface WeatherInfo {
   destination: string
@@ -302,6 +330,7 @@ export interface PriceMonitorVO {
   notificationSent: boolean
   status: string
   createdAt: string
+  updatedAt: string
 }
 
 // Advisor

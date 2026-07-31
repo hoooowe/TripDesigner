@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { checkinApi } from '@/api/checkin'
 import { tripApi } from '@/api/trip'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -8,6 +9,7 @@ import { Plus, Location, Delete, Check, Close } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 
 const checkins = ref<TripCheckinVO[]>([])
+const route = useRoute()
 const stats = ref<CheckinStatsVO | null>(null)
 const trips = ref<TripVO[]>([])
 const loading = ref(false)
@@ -20,8 +22,13 @@ const form = ref<CreateCheckinRequest>({
   notes: '',
 })
 
-onMounted(() => {
-  loadData()
+onMounted(async () => {
+  await loadData()
+  const tripId = Number(route.query.tripId)
+  if (tripId) {
+    openCreate()
+    form.value.tripId = tripId
+  }
 })
 
 async function loadData() {

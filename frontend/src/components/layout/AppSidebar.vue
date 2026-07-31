@@ -4,14 +4,12 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import {
   House,
-  ChatDotRound,
   MagicStick,
   Notebook,
   User,
   ArrowRight,
   TrendCharts,
   Headset,
-  Picture,
   ChatLineSquare,
   UserFilled,
   Location,
@@ -22,24 +20,49 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
-const menuItems = [
-  { name: 'Dashboard', path: '/', icon: House },
-  { name: 'AI 生成行程', path: '/ai/generate', icon: MagicStick },
-  { name: 'AI 旅行顾问', path: '/advisor', icon: Headset },
-  { name: '多模态生成', path: '/multimodal', icon: Picture },
-  { name: '旅行社区', path: '/community', icon: ChatLineSquare },
-  { name: '旅行组队', path: '/teams', icon: UserFilled },
-  { name: '智能打卡', path: '/checkins', icon: Location },
-  { name: '价格监测', path: '/price-monitors', icon: TrendCharts },
-  { name: '旅行统计', path: '/statistics', icon: DataLine },
-  { name: '体验分享', path: '/experiences', icon: Notebook },
-  { name: '偏好记忆', path: '/memory/preferences', icon: User },
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), {
+  embedded: false,
+})
+const emit = defineEmits<{ navigated: [] }>()
+
+const menuGroups = [
+  {
+    label: '规划',
+    items: [
+      { name: '我的行程', path: '/', icon: House },
+      { name: 'AI 规划', path: '/ai/generate', icon: MagicStick },
+      { name: '旅行顾问', path: '/advisor', icon: Headset },
+    ],
+  },
+  {
+    label: '发现',
+    items: [
+      { name: '旅行社区', path: '/community', icon: ChatLineSquare },
+      { name: '找旅伴', path: '/teams', icon: UserFilled },
+    ],
+  },
+  {
+    label: '出行服务',
+    items: [
+      { name: '价格提醒', path: '/price-monitors', icon: TrendCharts },
+      { name: '旅行打卡', path: '/checkins', icon: Location },
+    ],
+  },
+  {
+    label: '我的',
+    items: [
+      { name: '偏好与记忆', path: '/memory/preferences', icon: User },
+      { name: '旅行体验', path: '/experiences', icon: Notebook },
+      { name: '旅行统计', path: '/statistics', icon: DataLine },
+    ],
+  },
 ]
 
-const activeMenu = computed(() => route.path)
+const activeMenu = computed(() => (route.meta.activeMenu as string) || route.path)
 
 function navigate(path: string) {
   router.push(path)
+  emit('navigated')
 }
 
 function handleLogout() {
@@ -49,7 +72,7 @@ function handleLogout() {
 </script>
 
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ embedded: props.embedded }">
     <div class="sidebar-header">
       <div class="logo-container">
         <div class="logo-icon">
@@ -62,19 +85,24 @@ function handleLogout() {
       </div>
     </div>
 
-    <nav class="sidebar-nav">
-      <div
-        v-for="item in menuItems"
-        :key="item.path"
-        class="nav-item"
-        :class="{ active: activeMenu === item.path }"
-        @click="navigate(item.path)"
-      >
-        <div class="nav-icon-wrapper">
-          <el-icon :size="18"><component :is="item.icon" /></el-icon>
-        </div>
-        <span class="nav-text">{{ item.name }}</span>
-      </div>
+    <nav class="sidebar-nav" aria-label="主要导航">
+      <section v-for="group in menuGroups" :key="group.label" class="nav-group">
+        <div class="nav-group-label">{{ group.label }}</div>
+        <button
+          v-for="item in group.items"
+          :key="item.path"
+          type="button"
+          class="nav-item"
+          :class="{ active: activeMenu === item.path }"
+          :aria-current="activeMenu === item.path ? 'page' : undefined"
+          @click="navigate(item.path)"
+        >
+          <div class="nav-icon-wrapper">
+            <el-icon :size="18"><component :is="item.icon" /></el-icon>
+          </div>
+          <span class="nav-text">{{ item.name }}</span>
+        </button>
+      </section>
     </nav>
 
     <div class="sidebar-footer">
@@ -104,6 +132,11 @@ function handleLogout() {
   height: 100%;
   flex-shrink: 0;
   position: relative;
+}
+
+.sidebar.embedded {
+  width: 100%;
+  border-right: 0;
 }
 
 .sidebar-header {
@@ -153,11 +186,27 @@ function handleLogout() {
   padding: 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 14px;
   overflow-y: auto;
 }
 
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-group-label {
+  padding: 0 12px 5px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
 .nav-item {
+  width: 100%;
+  border: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -169,6 +218,8 @@ function handleLogout() {
   font-weight: 500;
   transition: all var(--transition-fast);
   position: relative;
+  text-align: left;
+  background: transparent;
 }
 
 .nav-item:hover {

@@ -67,9 +67,12 @@ async function handleRegister() {
             <el-icon class="input-icon"><Message /></el-icon>
             <el-input
               v-model="email"
+              type="email"
+              name="email"
+              autocomplete="email"
+              aria-label="邮箱地址"
               placeholder="邮箱地址"
               size="large"
-              @keyup.enter="handleRegister"
             />
           </div>
         </el-form-item>
@@ -80,10 +83,12 @@ async function handleRegister() {
             <el-input
               v-model="password"
               type="password"
+              name="new-password"
+              autocomplete="new-password"
+              aria-label="密码"
               placeholder="密码"
               size="large"
               show-password
-              @keyup.enter="handleRegister"
             />
           </div>
         </el-form-item>
@@ -94,10 +99,12 @@ async function handleRegister() {
             <el-input
               v-model="passwordConfirm"
               type="password"
+              name="password-confirmation"
+              autocomplete="new-password"
+              aria-label="确认密码"
               placeholder="确认密码"
               size="large"
               show-password
-              @keyup.enter="handleRegister"
             />
           </div>
         </el-form-item>
@@ -110,8 +117,8 @@ async function handleRegister() {
           type="primary"
           size="large"
           :loading="isLoading"
+          native-type="submit"
           class="submit-btn"
-          @click="handleRegister"
         >
           创建账号
         </el-button>

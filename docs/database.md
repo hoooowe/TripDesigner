@@ -112,8 +112,11 @@
 | user_id | BIGINT | 用户 ID |
 | status | VARCHAR(20) | PENDING/RUNNING/COMPLETED/FAILED/CANCELLED |
 | error_message | TEXT | 错误信息 |
+| created_at | TIMESTAMPTZ | 创建时间 |
+| updated_at | TIMESTAMPTZ | 更新时间 |
 | completed_at | TIMESTAMPTZ | 完成时间 |
-| version | INT | 乐观锁 |
+
+运行中任务恢复通过部分索引 `idx_workflow_sessions_user_active_created` 查询当前用户最近的 `PENDING/RUNNING` 会话。
 
 ### workflow_steps — 工作流步骤表
 
@@ -565,7 +568,8 @@ kb_images ─── N:N ─── (all entities via entity_type/entity_id)
 | trips | destination_name | 搜索 |
 | conversations | user_id | 列表查询 |
 | conversation_messages | conversation_id | 消息列表 |
-| workflow_sessions | user_id, status | 进度查询 |
+| workflow_sessions | status | 按状态查询 |
+| workflow_sessions | user_id, created_at DESC（仅 PENDING/RUNNING） | 当前用户运行中任务恢复 |
 | workflow_steps | session_id, agent_name | 步骤查询 |
 | community_posts | user_id, status, category | 帖子列表 |
 | community_comments | post_id | 评论列表 |

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { aiApi } from '@/api/ai'
 import { tripApi } from '@/api/trip'
@@ -7,12 +7,14 @@ import { conversationApi } from '@/api/conversation'
 import { communityApi } from '@/api/community'
 import type { CommunityPostVO } from '@/types/api'
 import { ElMessage, ElDialog } from 'element-plus'
-import type { TripVO, TripDayVO, TripDetailVO, TripGenerationTask } from '@/types/api'
+import type { TripVO, TripDayVO, TripDetailVO, TripGenerationTask, WorkflowDetailsVO } from '@/types/api'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { MagicStick, Check, Loading, Close, Minus, View, ArrowDown, ArrowUp, Plus, MapLocation, Star, ChatDotRound } from '@element-plus/icons-vue'
+import dayjs from 'dayjs'
+import { MagicStick, Check, Loading, Close, Minus, View, ArrowDown, ArrowUp, Plus, MapLocation, Star, ChatDotRound, Picture } from '@element-plus/icons-vue'
 
 const router = useRouter()
+const AI_DRAFT_KEY = 'trip_designer_ai_draft'
 const prompt = ref('')
 const loading = ref(false)
 const startDate = ref('')
@@ -24,6 +26,42 @@ const travelStyles = ref<string[]>([])
 const interests = ref<string[]>([])
 const travelCount = ref<number | null>(null)
 const travelType = ref('')
+
+onMounted(() => {
+  try {
+    const savedDraft = JSON.parse(localStorage.getItem(AI_DRAFT_KEY) || 'null')
+    if (!savedDraft) return
+    destinations.value = Array.isArray(savedDraft.destinations) ? savedDraft.destinations : []
+    startDate.value = savedDraft.startDate || ''
+    endDate.value = savedDraft.endDate || ''
+    budget.value = savedDraft.budget ?? null
+    travelStyles.value = Array.isArray(savedDraft.travelStyles) ? savedDraft.travelStyles : []
+    interests.value = Array.isArray(savedDraft.interests) ? savedDraft.interests : []
+    travelCount.value = savedDraft.travelCount ?? null
+    travelType.value = savedDraft.travelType || ''
+    prompt.value = savedDraft.prompt || ''
+  } catch {
+    localStorage.removeItem(AI_DRAFT_KEY)
+  }
+})
+
+watch(
+  [destinations, startDate, endDate, budget, travelStyles, interests, travelCount, travelType, prompt],
+  () => {
+    localStorage.setItem(AI_DRAFT_KEY, JSON.stringify({
+      destinations: destinations.value,
+      startDate: startDate.value,
+      endDate: endDate.value,
+      budget: budget.value,
+      travelStyles: travelStyles.value,
+      interests: interests.value,
+      travelCount: travelCount.value,
+      travelType: travelType.value,
+      prompt: prompt.value,
+    }))
+  },
+  { deep: true },
+)
 
 const resultTrip = ref<TripVO | null>(null)
 const resultDays = ref<TripDayVO[]>([])
@@ -47,6 +85,19 @@ const recommendSectionRef = ref<HTMLElement | null>(null)
 
 const workflowStartTime = ref<number | null>(null)
 const agentErrorMessages = ref<Record<string, string>>({})
+const resumedWorkflow = ref(false)
+const showAdvancedOptions = ref(false)
+const generatedAt = ref('')
+
+const promptExamples = [
+  '带父母轻松出行，少走路，多安排当地美食',
+  '预算优先，住宿交通方便，避开热门排队景点',
+  '适合情侣的慢节奏路线，包含日落和夜景',
+]
+
+function applyPromptExample(example: string) {
+  prompt.value = example
+}
 
 const generationTask = ref<TripGenerationTask | null>(null)
 
@@ -56,20 +107,31 @@ const expandedAgents = ref<Set<string>>(new Set())
 
 const totalAgents = computed(() => Object.keys(agentNames).length)
 const completedAgents = computed(() =>
-  Object.values(agentStatuses.value).filter(s => s === 'completed' || s === 'skipped').length
+  Object.keys(agentNames).filter((name) => {
+    const status = agentStatuses.value[name]
+    return status === 'completed' || status === 'skipped'
+  }).length
 )
 const progressPercent = computed(() => {
   if (generationTask.value) {
-    return generationTask.value.progress
+    return Math.min(100, Math.max(0, generationTask.value.progress))
   }
   if (!loading.value) return 0
-  return Math.round((completedAgents.value / totalAgents.value) * 100)
+  if (totalAgents.value === 0) return 0
+  return Math.min(100, Math.max(0,
+    Math.round((completedAgents.value / totalAgents.value) * 100),
+  ))
 })
 const estimatedRemaining = computed(() => {
-  if (!workflowStartTime.value || completedAgents.value === 0) return null
-  const elapsed = (Date.now() - workflowStartTime.value) / 1000
+  if (!workflowStartTime.value
+      || completedAgents.value === 0
+      || completedAgents.value >= totalAgents.value) {
+    return null
+  }
+  const elapsed = Math.max(0, (Date.now() - workflowStartTime.value) / 1000)
   const avgPerAgent = elapsed / completedAgents.value
-  const remaining = (totalAgents.value - completedAgents.value) * avgPerAgent
+  const remainingAgents = Math.max(0, totalAgents.value - completedAgents.value)
+  const remaining = Math.max(0, remainingAgents * avgPerAgent)
   if (remaining < 60) return `${Math.ceil(remaining)}秒`
   return `${Math.ceil(remaining / 60)}分钟`
 })
@@ -81,6 +143,7 @@ const agentNames: Record<string, string> = {
   sightseeing: '景点专家',
   accommodation: '住宿专家',
   budget: '预算专家',
+  weather: '天气专家',
   activity: '活动专家',
   reflection: '复盘专家'
 }
@@ -120,8 +183,82 @@ const travelTypeOptions = [
   { value: 'group', label: '团队旅行' }
 ]
 
-let eventSource: EventSource | null = null
+let streamAbortController: AbortController | null = null
 let pollInterval: ReturnType<typeof setInterval> | null = null
+
+function hydrateWorkflow(details: WorkflowDetailsVO) {
+  workflowSessionId.value = details.session.id
+  generatedConversationId.value = details.session.conversationId
+  workflowStatus.value = details.session.status
+  workflowStartTime.value = new Date(details.session.createdAt).getTime()
+
+  Object.keys(agentNames).forEach((name) => {
+    agentStatuses.value[name] = 'pending'
+    agentOutputs.value[name] = ''
+  })
+
+  const latestSteps = [...details.steps].sort((a, b) => a.iteration - b.iteration)
+  for (const step of latestSteps) {
+    const status = step.status.toLowerCase()
+    if (status === 'pending' || status === 'running' || status === 'completed' || status === 'failed') {
+      agentStatuses.value[step.agentName] = status
+    }
+    if (step.outputResult) agentOutputs.value[step.agentName] = step.outputResult
+    if (step.errorMessage) agentErrorMessages.value[step.agentName] = step.errorMessage
+  }
+
+  currentAgent.value = latestSteps.find(step => step.status === 'RUNNING')?.agentName || null
+}
+
+function stopWorkflowPolling() {
+  if (pollInterval) {
+    clearInterval(pollInterval)
+    pollInterval = null
+  }
+}
+
+function startWorkflowPolling(sessionId: number) {
+  stopWorkflowPolling()
+  pollInterval = setInterval(async () => {
+    try {
+      const res = await aiApi.workflowDetails(sessionId)
+      hydrateWorkflow(res.data)
+      const status = res.data.session.status
+      if (status === 'COMPLETED') {
+        stopWorkflowPolling()
+        loading.value = false
+        resumedWorkflow.value = false
+        localStorage.removeItem(AI_DRAFT_KEY)
+        await fetchGeneratedTrip()
+      } else if (status === 'FAILED' || status === 'CANCELLED') {
+        stopWorkflowPolling()
+        loading.value = false
+        resumedWorkflow.value = false
+        ElMessage.error(res.data.session.errorMessage || (status === 'CANCELLED' ? '生成任务已取消' : '生成任务失败'))
+      }
+    } catch {
+      stopWorkflowPolling()
+      loading.value = false
+      resumedWorkflow.value = false
+    }
+  }, 2000)
+}
+
+async function resumeActiveWorkflow() {
+  try {
+    const res = await aiApi.activeWorkflow()
+    if (!res.data) return
+    hydrateWorkflow(res.data)
+    loading.value = true
+    resumedWorkflow.value = true
+    expandedAgents.value = new Set(Object.keys(agentNames))
+    startWorkflowPolling(res.data.session.id)
+  } catch {
+    // 全局请求层负责错误提示；表单草稿仍可继续使用。
+  }
+}
+
+onMounted(resumeActiveWorkflow)
 
 function addDestination() {
   const val = destinationInput.value.trim()
@@ -293,6 +430,9 @@ function scrollToRecommendSection() {
 function startSSEStream(userPrompt: string, conversationId?: number) {
   const token = localStorage.getItem('trip_designer_token')
   const url = '/api/ai/workflow/generate/stream'
+  streamAbortController?.abort()
+  const controller = new AbortController()
+  streamAbortController = controller
 
   const requestBody = {
     prompt: userPrompt,
@@ -314,6 +454,7 @@ function startSSEStream(userPrompt: string, conversationId?: number) {
       'Accept': 'text/event-stream',
       ...(token ? { 'Authorization': `Bearer ${token}` } : {})
     },
+    signal: controller.signal,
     body: JSON.stringify(requestBody)
   })
   .then(response => {
@@ -345,6 +486,7 @@ function startSSEStream(userPrompt: string, conversationId?: number) {
     return readChunk()
   })
   .catch(error => {
+    if (error?.name === 'AbortError') return
     try {
       const errorText = error.message
       if (errorText) {
@@ -359,6 +501,11 @@ function startSSEStream(userPrompt: string, conversationId?: number) {
       ElMessage.error('生成失败，请重试')
     }
     loading.value = false
+  })
+  .finally(() => {
+    if (streamAbortController === controller) {
+      streamAbortController = null
+    }
   })
 }
 
@@ -458,6 +605,7 @@ function handleSseMessage(data: any) {
   } else if (type === 'complete') {
     loading.value = false
     workflowStatus.value = 'COMPLETED'
+    localStorage.removeItem(AI_DRAFT_KEY)
     fetchGeneratedTrip()
   } else if (type === 'error') {
     loading.value = false
@@ -466,13 +614,11 @@ function handleSseMessage(data: any) {
 }
 
 function stopSSE() {
-  if (eventSource) {
-    eventSource.close()
-    eventSource = null
+  if (streamAbortController) {
+    streamAbortController.abort()
+    streamAbortController = null
   }
-  if (pollInterval) {
-    clearInterval(pollInterval)
-  }
+  stopWorkflowPolling()
 }
 
 async function fetchGeneratedTrip() {
@@ -490,7 +636,7 @@ async function fetchGeneratedTrip() {
         resultDays.value = detail.days || []
       }
     }
-    
+    generatedAt.value = dayjs().format('YYYY-MM-DD HH:mm')
     ElMessage.success('行程生成完成！')
   } catch {
     ElMessage.error('获取行程详情失败')
@@ -533,12 +679,17 @@ function goToTrip() {
   }
 }
 
-function handleCancel() {
+async function handleCancel() {
   if (workflowSessionId.value) {
-    aiApi.cancelWorkflow(workflowSessionId.value)
-    stopSSE()
-    loading.value = false
-    ElMessage.info('已发送取消请求')
+    try {
+      await aiApi.cancelWorkflow(workflowSessionId.value)
+      stopSSE()
+      loading.value = false
+      workflowStatus.value = 'CANCELLED'
+      ElMessage.info('生成任务已取消')
+    } catch {
+      // 全局请求层展示失败原因，保持当前进度流继续运行。
+    }
   }
 }
 
@@ -601,9 +752,21 @@ function disabledEndDate(date: Date) {
           <h1 class="page-title">AI 生成行程</h1>
           <p class="page-subtitle">填写旅行需求，AI 将为你设计完美行程</p>
         </div>
+        <el-button class="image-planning-button" :icon="Picture" @click="router.push('/multimodal')">
+          从图片获取灵感
+        </el-button>
       </div>
 
       <div class="input-section">
+        <el-alert
+          v-if="resumedWorkflow"
+          class="resume-alert"
+          title="已恢复正在生成的行程"
+          description="你可以继续查看规划进度，任务完成后结果会自动出现在本页。"
+          type="success"
+          show-icon
+          :closable="false"
+        />
         <div class="section-title">
           <span>📍</span>
           <span>目的地</span>
@@ -642,6 +805,7 @@ function disabledEndDate(date: Date) {
             <el-date-picker
               v-model="startDate"
               type="date"
+              value-format="YYYY-MM-DD"
               placeholder="选择出发日期"
               :disabled-date="disabledDate"
               class="date-picker"
@@ -652,6 +816,7 @@ function disabledEndDate(date: Date) {
             <el-date-picker
               v-model="endDate"
               type="date"
+              value-format="YYYY-MM-DD"
               placeholder="选择返回日期"
               :disabled-date="disabledEndDate"
               class="date-picker"
@@ -659,6 +824,17 @@ function disabledEndDate(date: Date) {
           </div>
         </div>
 
+        <button
+          type="button"
+          class="advanced-toggle"
+          :aria-expanded="showAdvancedOptions"
+          @click="showAdvancedOptions = !showAdvancedOptions"
+        >
+          <span>更多偏好设置</span>
+          <span>{{ showAdvancedOptions ? '收起' : '预算、人数、风格与兴趣' }}</span>
+        </button>
+
+        <div v-show="showAdvancedOptions" class="advanced-options">
         <div class="info-row">
           <div class="info-item">
             <span class="info-label">预算（元）</span>
@@ -702,16 +878,18 @@ function disabledEndDate(date: Date) {
           <span>旅行风格</span>
         </div>
         <div class="tags-grid">
-          <div
+          <button
             v-for="style in styleOptions"
             :key="style.value"
+            type="button"
             class="tag-item"
             :class="{ active: travelStyles.includes(style.value) }"
+            :aria-pressed="travelStyles.includes(style.value)"
             @click="toggleStyle(style.value)"
           >
             <span class="tag-icon">{{ style.icon }}</span>
             <span class="tag-label">{{ style.label }}</span>
-          </div>
+          </button>
         </div>
 
         <div class="section-title">
@@ -719,16 +897,19 @@ function disabledEndDate(date: Date) {
           <span>兴趣爱好</span>
         </div>
         <div class="tags-grid">
-          <div
+          <button
             v-for="interest in interestOptions"
             :key="interest.value"
+            type="button"
             class="tag-item"
             :class="{ active: interests.includes(interest.value) }"
+            :aria-pressed="interests.includes(interest.value)"
             @click="toggleInterest(interest.value)"
           >
             <span class="tag-icon">{{ interest.icon }}</span>
             <span class="tag-label">{{ interest.label }}</span>
-          </div>
+          </button>
+        </div>
         </div>
 
         <div class="section-title">
@@ -744,6 +925,12 @@ function disabledEndDate(date: Date) {
             class="prompt-input"
           />
           <div class="prompt-border-glow"></div>
+        </div>
+        <div class="prompt-examples" aria-label="需求示例">
+          <span>试试：</span>
+          <button v-for="example in promptExamples" :key="example" type="button" @click="applyPromptExample(example)">
+            {{ example }}
+          </button>
         </div>
 
         <div class="action-row">
@@ -782,7 +969,7 @@ function disabledEndDate(date: Date) {
             v-for="post in recommendPosts"
             :key="post.id"
             class="recommend-card"
-            @click="router.push(`/community/post/${post.id}`)"
+            @click="router.push({ name: 'CommunityPostDetail', params: { id: post.id } })"
           >
             <div class="recommend-card-image">
               <img v-if="post.mediaUrls && post.mediaUrls.length > 0" :src="post.mediaUrls[0]" :alt="post.title" />
@@ -892,6 +1079,15 @@ function disabledEndDate(date: Date) {
             <el-button type="primary" size="small" class="result-btn primary" @click="goToTrip">查看行程详情</el-button>
           </div>
         </div>
+
+        <el-alert
+          class="result-trust-alert"
+          title="出发前请再次核验实时信息"
+          :description="`AI 推荐可能随票价、班次、天气和营业时间变化。生成时间：${generatedAt || '刚刚'}`"
+          type="warning"
+          show-icon
+          :closable="false"
+        />
 
         <div class="result-summary">
           <div class="summary-item">
@@ -1022,6 +1218,10 @@ function disabledEndDate(date: Date) {
   flex-direction: column;
 }
 
+.image-planning-button {
+  margin-left: auto;
+}
+
 .page-title {
   margin: 0;
   font-size: 28px;
@@ -1036,12 +1236,28 @@ function disabledEndDate(date: Date) {
   color: var(--text-muted);
 }
 
+@media (max-width: 640px) {
+  .card-header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .image-planning-button {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
 .input-section {
   background: var(--input-bg);
   border-radius: 16px;
   padding: 20px 24px;
   margin-bottom: 24px;
   border: 1px solid var(--hover-bg);
+}
+
+.resume-alert {
+  margin-bottom: 20px;
 }
 
 .section-title {
@@ -1130,6 +1346,40 @@ function disabledEndDate(date: Date) {
   margin-bottom: 20px;
 }
 
+.advanced-toggle {
+  width: 100%;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--bg-primary);
+  cursor: pointer;
+}
+
+.advanced-toggle span:last-child {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.advanced-toggle:hover,
+.advanced-toggle:focus-visible {
+  border-color: var(--primary-color);
+  outline: 2px solid rgba(var(--primary-rgb), 0.12);
+}
+
+.advanced-options {
+  padding-top: 2px;
+}
+
 .info-item {
   display: flex;
   flex-direction: column;
@@ -1175,6 +1425,8 @@ function disabledEndDate(date: Date) {
   border: 1px solid var(--border-color);
   cursor: pointer;
   transition: all 0.2s;
+  color: inherit;
+  font: inherit;
 }
 
 .tag-item:hover {
@@ -1204,6 +1456,33 @@ function disabledEndDate(date: Date) {
   border-radius: 12px;
   overflow: hidden;
   margin-bottom: 16px;
+}
+
+.prompt-examples {
+  margin: -6px 0 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.prompt-examples button {
+  padding: 5px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font: inherit;
+  background: var(--bg-primary);
+  cursor: pointer;
+}
+
+.prompt-examples button:hover,
+.prompt-examples button:focus-visible {
+  color: var(--primary-color);
+  border-color: var(--primary-color);
+  outline: none;
 }
 
 .prompt-border-glow {
@@ -1826,6 +2105,10 @@ function disabledEndDate(date: Date) {
   border-radius: 14px;
   margin-bottom: 20px;
   border: 1px solid rgba(var(--success-rgb), 0.15);
+}
+
+.result-trust-alert {
+  margin-bottom: 16px;
 }
 
 .summary-item {

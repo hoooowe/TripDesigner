@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tripdesigner.ai.trip.agent.WorkflowEngine;
 import com.tripdesigner.common.security.UserContext;
 import com.tripdesigner.common.security.UserContextHolder;
+import com.tripdesigner.trip.api.vo.TripDayVo;
 import com.tripdesigner.trip.api.vo.TripVo;
 import com.tripdesigner.trip.application.TripAppService;
 import org.junit.jupiter.api.AfterEach;
@@ -76,16 +77,21 @@ class TripPlanningToolsTest {
     void addTripDay_calls_service_with_correct_params() {
         UserContextHolder.set(new UserContext(1L, "test@example.com"));
 
-        // We need to mock the TripDayVo - let me create a builder
-        // Actually, since TripDayVo is not imported in this test, let me just verify the behavior
+        TripDayVo day = TripDayVo.builder()
+                .id(300L)
+                .dayNumber(1)
+                .date(LocalDate.of(2025, 6, 1))
+                .title("Day 1")
+                .description("First day")
+                .build();
+        when(tripService.findOrCreateDayForTrip(
+                100L, 1L, 1, LocalDate.of(2025, 6, 1), "Day 1", "First day"))
+                .thenReturn(day);
 
-        // For simplicity, just verify the userId is passed correctly
         String result = tools.addTripDay(100L, 1, LocalDate.of(2025, 6, 1), "Day 1", "First day");
 
-        // The result should contain the day info
-        assertNotNull(result);
-        // Verify the service was called with correct userId
-        verify(tripService).addDayForTrip(eq(100L), eq(1L), eq(1),
+        assertTrue(result.contains("ID=300"));
+        verify(tripService).findOrCreateDayForTrip(eq(100L), eq(1L), eq(1),
                 eq(LocalDate.of(2025, 6, 1)), eq("Day 1"), eq("First day"));
     }
 }

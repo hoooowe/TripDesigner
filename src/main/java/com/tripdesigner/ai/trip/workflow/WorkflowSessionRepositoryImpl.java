@@ -50,6 +50,19 @@ public class WorkflowSessionRepositoryImpl implements WorkflowSessionRepository 
         return Optional.ofNullable(mapper.selectById(id)).map(this::fromPO);
     }
 
+    @Override
+    public Optional<WorkflowSession> findLatestActiveByUserId(Long userId) {
+        return Optional.ofNullable(mapper.selectOne(
+                        Wrappers.<WorkflowSessionPO>lambdaQuery()
+                                .eq(WorkflowSessionPO::getUserId, userId)
+                                .in(WorkflowSessionPO::getStatus,
+                                        WorkflowStatus.PENDING.name(),
+                                        WorkflowStatus.RUNNING.name())
+                                .orderByDesc(WorkflowSessionPO::getCreatedAt)
+                                .last("LIMIT 1")))
+                .map(this::fromPO);
+    }
+
     /**
      * 更新工作流会话的状态和错误信息。
      * 用于工作流失败时的状态更新。
@@ -78,6 +91,8 @@ public class WorkflowSessionRepositoryImpl implements WorkflowSessionRepository 
     public void complete(Long id, Instant completedAt) {
         WorkflowSessionPO po = new WorkflowSessionPO();
         po.setId(id);
+        po.setStatus(WorkflowStatus.COMPLETED.name());
+        po.setErrorMessage(null);
         po.setCompletedAt(completedAt);
         po.setUpdatedAt(Instant.now());
         mapper.updateById(po);

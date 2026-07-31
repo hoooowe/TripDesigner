@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { priceMonitorApi, type TrainTicketInfo } from '@/api/priceMonitor'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { PriceMonitorVO, CreateMonitorRequest, PricePoint } from '@/types/api'
-import { Plus, Delete, Close, TrendCharts, Position, Search, Clock } from '@element-plus/icons-vue'
+import { Plus, Delete, Close, TrendCharts, Position, Search, Bell } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
+import AsyncState from '@/components/common/AsyncState.vue'
 
 const monitors = ref<PriceMonitorVO[]>([])
+const route = useRoute()
 const loading = ref(false)
+const loadError = ref('')
 
 const showDialog = ref(false)
 const submitting = ref(false)
@@ -58,15 +62,23 @@ watch(() => form.value.monitorType, (newType) => {
   }
 })
 
-onMounted(() => {
-  loadMonitors()
+onMounted(async () => {
+  await loadMonitors()
+  if (route.query.tripId || route.query.destination) {
+    openCreate()
+    form.value.tripId = Number(route.query.tripId) || undefined
+    form.value.destination = String(route.query.destination || '')
+  }
 })
 
 async function loadMonitors() {
   loading.value = true
+  loadError.value = ''
   try {
     const res = await priceMonitorApi.list()
     monitors.value = res.data
+  } catch (error: any) {
+    loadError.value = error?.message || '价格监测加载失败，请稍后重试'
   } finally {
     loading.value = false
   }
@@ -140,6 +152,7 @@ async function submit() {
       arrivalTime: form.value.arrivalTime || undefined,
       monitorType: form.value.monitorType,
       targetPrice: form.value.targetPrice,
+      tripId: form.value.tripId,
     })
     ElMessage.success('监测已创建')
     showDialog.value = false
@@ -343,8 +356,15 @@ function priceTrend(history: PricePoint[]) {
       </el-col>
     </el-row>
 
-    <div v-loading="loading" class="monitor-section">
-      <div v-if="monitors.length === 0" class="empty-state">
+    <AsyncState
+      class="monitor-section"
+      :loading="loading"
+      :error="loadError"
+      :empty="monitors.length === 0"
+      @retry="loadMonitors"
+    >
+      <template #empty>
+      <div class="empty-state">
         <div class="empty-icon">
           <TrendCharts :size="64" color="var(--text-muted)" />
         </div>
@@ -352,8 +372,9 @@ function priceTrend(history: PricePoint[]) {
         <p class="empty-desc">设置价格监测，第一时间获取降价提醒</p>
         <el-button type="primary" :icon="Plus" class="empty-btn" @click="openCreate">创建第一个监测</el-button>
       </div>
+      </template>
 
-      <div v-else class="monitor-grid">
+      <div class="monitor-grid">
         <div
           v-for="(monitor, index) in monitors"
           :key="monitor.id"
@@ -424,6 +445,18 @@ function priceTrend(history: PricePoint[]) {
                 <em>¥{{ (monitor.currentPrice - monitor.targetPrice).toLocaleString() }}</em>
               </template>
             </span>
+          </div>
+
+          <div class="notification-status" :class="{ sent: monitor.notificationSent }">
+            <el-icon><Bell /></el-icon>
+            <div>
+              <strong>{{ monitor.notificationSent ? '目标价提醒已触发' : '目标价提醒已开启' }}</strong>
+              <span>
+                {{ monitor.notificationSent
+                  ? '已达到目标价，请及时核验供应商实时价格'
+                  : `系统每小时检查一次 · 最近检查 ${formatDate(monitor.updatedAt || monitor.createdAt)}` }}
+              </span>
+            </div>
           </div>
 
           <div class="history-area">
@@ -500,7 +533,7 @@ function priceTrend(history: PricePoint[]) {
           </div>
         </div>
       </div>
-    </div>
+    </AsyncState>
 
     <el-dialog v-model="showDialog" title="创建价格监测" width="500px" class="create-dialog">
       <el-form :model="form" label-width="90px" class="create-form">
@@ -907,6 +940,41 @@ function priceTrend(history: PricePoint[]) {
 
 .progress-hint em.reached {
   color: #10b981;
+}
+
+.notification-status {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--primary-color);
+  background: var(--primary-bg);
+  border: 1px solid rgba(var(--primary-rgb), 0.15);
+  border-radius: 10px;
+}
+
+.notification-status.sent {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.18);
+}
+
+.notification-status strong,
+.notification-status span {
+  display: block;
+}
+
+.notification-status strong {
+  margin-bottom: 2px;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.notification-status span {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .history-area {

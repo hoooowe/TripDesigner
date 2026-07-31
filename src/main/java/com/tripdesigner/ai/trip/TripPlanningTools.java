@@ -92,7 +92,7 @@ public class TripPlanningTools {
                               String title, String description) {
         try {
             TripDayVo day = tripAppService.findOrCreateDayForTrip(
-                    tripId, userId(), dayNumber);
+                    tripId, userId(), dayNumber, date, title, description);
             return String.format("Trip day: ID=%d, day=%d, title='%s', date=%s",
                     day.getId(), day.getDayNumber(), day.getTitle(), day.getDate());
         } catch (Exception e) {

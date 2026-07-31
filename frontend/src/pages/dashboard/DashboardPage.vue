@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useTripStore } from '@/stores/trip'
-import { tripApi } from '@/api/trip'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { CreateTripRequest } from '@/types/api'
-import { Plus, Delete, Edit, ArrowRight, Calendar, MapLocation, Wallet, Star } from '@element-plus/icons-vue'
+import { Plus, Delete, Edit, ArrowRight, Calendar, MapLocation, Wallet, Star, MagicStick, Search, RefreshRight } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 
 const router = useRouter()
 const trip = useTripStore()
 
 const showCreateDialog = ref(false)
+const searchQuery = ref('')
+const statusFilter = ref('ALL')
+const sortMode = ref('UPDATED')
 const newTrip = ref<CreateTripRequest>({
   title: '',
   destinationName: '',
@@ -25,6 +27,26 @@ onMounted(async () => {
   await trip.fetchTrips()
 })
 
+const visibleTrips = computed(() => {
+  const keyword = searchQuery.value.trim().toLowerCase()
+  const result = trip.trips.filter((item) => {
+    const matchesKeyword = !keyword
+      || item.title.toLowerCase().includes(keyword)
+      || item.destinationName.toLowerCase().includes(keyword)
+    const matchesStatus = statusFilter.value === 'ALL' || item.status === statusFilter.value
+    return matchesKeyword && matchesStatus
+  })
+
+  return [...result].sort((a, b) => {
+    if (sortMode.value === 'START_DATE') {
+      return dayjs(a.startDate).valueOf() - dayjs(b.startDate).valueOf()
+    }
+    return dayjs(b.createdAt).valueOf() - dayjs(a.createdAt).valueOf()
+  })
+})
+
+const isFiltered = computed(() => Boolean(searchQuery.value.trim()) || statusFilter.value !== 'ALL')
+
 async function handleCreateTrip() {
   if (!newTrip.value.title || !newTrip.value.destinationName) {
     ElMessage.warning('请填写行程名称和目的地')
@@ -32,6 +54,10 @@ async function handleCreateTrip() {
   }
   if (!newTrip.value.startDate || !newTrip.value.endDate) {
     ElMessage.warning('请选择开始和结束日期')
+    return
+  }
+  if (dayjs(newTrip.value.endDate).isBefore(dayjs(newTrip.value.startDate), 'day')) {
+    ElMessage.warning('结束日期不能早于开始日期')
     return
   }
 
@@ -43,6 +69,16 @@ async function handleCreateTrip() {
   } catch {
     ElMessage.error('创建失败')
   }
+}
+
+function disabledStartDate(date: Date) {
+  return dayjs(date).isBefore(dayjs().startOf('day'))
+}
+
+function disabledEndDate(date: Date) {
+  if (dayjs(date).isBefore(dayjs().startOf('day'))) return true
+  return Boolean(newTrip.value.startDate)
+    && dayjs(date).isBefore(dayjs(newTrip.value.startDate), 'day')
 }
 
 function resetNewTrip() {
@@ -102,48 +138,83 @@ function getStatusLabel(status: string) {
 
 <template>
   <div class="page-container">
-    <div class="page-header">
-      <div class="header-content">
-        <div class="header-text">
-          <h1 class="page-title">我的行程</h1>
-          <p class="page-subtitle">管理您的所有旅行计划</p>
-        </div>
-        <el-button type="primary" :icon="Plus" class="create-btn" @click="showCreateDialog = true">
-          新建行程
+    <section class="planning-hero">
+      <div>
+        <p class="hero-eyebrow">AI 旅行设计师</p>
+        <h1>下一段旅程，从一句想法开始</h1>
+        <p>告诉 AI 你想去哪里、和谁出发，它会帮你整合交通、住宿、景点、餐饮与预算。</p>
+      </div>
+      <div class="hero-actions">
+        <el-button type="primary" size="large" :icon="MagicStick" @click="router.push('/ai/generate')">
+          用 AI 规划新行程
         </el-button>
+        <el-button size="large" :icon="Plus" @click="showCreateDialog = true">手动创建</el-button>
+      </div>
+    </section>
+
+    <div class="page-header">
+      <div class="header-text">
+        <h2 class="section-heading">我的行程</h2>
+        <p class="page-subtitle">查找、整理并继续完善你的旅行计划</p>
+      </div>
+      <div class="list-controls">
+        <el-input v-model="searchQuery" :prefix-icon="Search" clearable placeholder="搜索标题或目的地" />
+        <el-select v-model="statusFilter" aria-label="按状态筛选">
+          <el-option label="全部状态" value="ALL" />
+          <el-option label="草稿" value="DRAFT" />
+          <el-option label="规划中" value="PLANNING" />
+          <el-option label="已确认" value="CONFIRMED" />
+          <el-option label="已完成" value="COMPLETED" />
+          <el-option label="已取消" value="CANCELLED" />
+        </el-select>
+        <el-select v-model="sortMode" aria-label="行程排序">
+          <el-option label="最近创建" value="UPDATED" />
+          <el-option label="出发日期" value="START_DATE" />
+        </el-select>
       </div>
     </div>
 
-    <el-row :gutter="16" style="margin-bottom: 24px;">
-      <el-col :span="6" v-for="(stat, index) in [
+    <el-row :gutter="16" class="stats-row">
+      <el-col :xs="12" :sm="6" v-for="(stat, index) in [
         { label: '总行程数', value: trip.trips.length, color: 'var(--primary-color)', icon: Star },
         { label: '规划中', value: trip.trips.filter((t: any) => t.status === 'PLANNING').length, color: '#f59e0b', icon: Calendar },
         { label: '已完成', value: trip.trips.filter((t: any) => t.status === 'COMPLETED').length, color: '#10b981', icon: ArrowRight },
         { label: '草稿', value: trip.trips.filter((t: any) => t.status === 'DRAFT').length, color: 'var(--text-muted)', icon: Edit },
       ]" :key="stat.label">
-        <el-card :body-style="{ padding: '24px' }" class="stat-card" :style="{ animationDelay: `${index * 100}ms` }">
-          <div class="stat-icon" :style="{ background: `${stat.color}15` }">
-            <el-icon :color="stat.color"><component :is="stat.icon" /></el-icon>
+        <el-card :body-style="{ padding: '20px' }" class="stat-card" :style="{ animationDelay: `${index * 80}ms` }">
+          <div class="stat-content">
+            <div class="stat-icon" :style="{ background: `${stat.color}15` }">
+              <el-icon :color="stat.color"><component :is="stat.icon" /></el-icon>
+            </div>
+            <div>
+              <div class="stat-value" :style="{ color: stat.color }">{{ stat.value }}</div>
+              <div class="stat-label">{{ stat.label }}</div>
+            </div>
           </div>
-          <div class="stat-value" :style="{ color: stat.color }">{{ stat.value }}</div>
-          <div class="stat-label">{{ stat.label }}</div>
         </el-card>
       </el-col>
     </el-row>
 
     <div v-loading="trip.loading" class="content-card" style="padding: 0;">
-      <div v-if="trip.trips.length === 0" class="empty-state">
-        <div class="empty-icon">
-          <Calendar :size="64" color="var(--text-muted)" />
-        </div>
-        <h3 class="empty-title">还没有行程</h3>
-        <p class="empty-desc">开始规划您的第一次旅行吧</p>
-        <el-button type="primary" :icon="Plus" class="empty-btn" @click="showCreateDialog = true">创建第一个行程</el-button>
+      <div v-if="trip.listError && !trip.loading" class="error-state">
+        <div class="error-icon"><el-icon :size="30"><RefreshRight /></el-icon></div>
+        <h3>行程暂时加载失败</h3>
+        <p>{{ trip.listError }}</p>
+        <el-button type="primary" :icon="RefreshRight" @click="trip.fetchTrips()">重新加载</el-button>
       </div>
 
-      <div v-else class="trip-list">
+      <div v-else-if="trip.trips.length === 0 && !trip.loading" class="empty-state">
+        <div class="empty-icon">
+          <MagicStick :size="60" color="var(--primary-color)" />
+        </div>
+        <h3 class="empty-title">开始规划你的第一次旅行</h3>
+        <p class="empty-desc">只需描述旅行想法，AI 会为你生成完整可编辑的行程。</p>
+        <el-button type="primary" :icon="MagicStick" class="empty-btn" @click="router.push('/ai/generate')">试试 AI 规划</el-button>
+      </div>
+
+      <div v-else-if="visibleTrips.length > 0" class="trip-list">
         <div
-          v-for="(tripItem, index) in trip.trips"
+          v-for="(tripItem, index) in visibleTrips"
           :key="tripItem.id"
           class="trip-card"
           :style="{ animationDelay: `${index * 80}ms` }"
@@ -187,6 +258,13 @@ function getStatusLabel(status: string) {
           </div>
         </div>
       </div>
+
+      <div v-else-if="isFiltered" class="empty-state compact">
+        <div class="empty-icon"><Search :size="46" color="var(--text-muted)" /></div>
+        <h3 class="empty-title">没有找到匹配的行程</h3>
+        <p class="empty-desc">换一个关键词或清除状态筛选后再试。</p>
+        <el-button @click="searchQuery = ''; statusFilter = 'ALL'">清除筛选</el-button>
+      </div>
     </div>
 
     <el-dialog v-model="showCreateDialog" title="新建行程" width="520px" class="create-dialog">
@@ -198,10 +276,26 @@ function getStatusLabel(status: string) {
           <el-input v-model="newTrip.destinationName" placeholder="例如：东京" class="form-input" />
         </el-form-item>
         <el-form-item label="开始日期" required>
-          <el-date-picker v-model="newTrip.startDate" type="date" style="width: 100%;" class="form-picker" />
+          <el-date-picker
+            v-model="newTrip.startDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :disabled-date="disabledStartDate"
+            placeholder="选择开始日期"
+            style="width: 100%;"
+            class="form-picker"
+          />
         </el-form-item>
         <el-form-item label="结束日期" required>
-          <el-date-picker v-model="newTrip.endDate" type="date" style="width: 100%;" class="form-picker" />
+          <el-date-picker
+            v-model="newTrip.endDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :disabled-date="disabledEndDate"
+            placeholder="选择结束日期"
+            style="width: 100%;"
+            class="form-picker"
+          />
         </el-form-item>
         <el-form-item label="预算">
           <el-input-number v-model="newTrip.budget" :min="0" style="width: 100%;" class="form-input" />
@@ -219,26 +313,82 @@ function getStatusLabel(status: string) {
 </template>
 
 <style scoped>
-.page-header {
+.planning-hero {
   margin-bottom: 32px;
+  padding: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  color: white;
+  background:
+    radial-gradient(circle at 85% 15%, rgba(255, 255, 255, 0.18), transparent 28%),
+    linear-gradient(135deg, #4f46e5, #7c3aed 62%, #db2777);
+  border-radius: 22px;
+  box-shadow: 0 18px 40px rgba(var(--primary-rgb), 0.22);
 }
 
-.header-content {
+.planning-hero h1 {
+  max-width: 650px;
+  margin: 4px 0 10px;
+  font-size: clamp(26px, 3vw, 38px);
+  line-height: 1.2;
+}
+
+.planning-hero p {
+  max-width: 650px;
+  line-height: 1.7;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.planning-hero .hero-eyebrow {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.hero-actions {
   display: flex;
-  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 10px;
+}
+
+.hero-actions :deep(.el-button--primary) {
+  color: var(--primary-dark);
+  background: white;
+  border-color: white;
+}
+
+.hero-actions :deep(.el-button--default) {
+  color: white;
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.page-header {
+  margin-bottom: 18px;
   align-items: center;
 }
 
-.header-text {
+.list-controls {
   display: flex;
-  flex-direction: column;
+  gap: 10px;
 }
 
-.page-title {
-  font-size: 32px;
+.list-controls .el-input {
+  width: 240px;
+}
+
+.list-controls .el-select {
+  width: 132px;
+}
+
+.section-heading {
+  font-size: 24px;
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: -1px;
+  letter-spacing: -0.5px;
   margin-bottom: 4px;
 }
 
@@ -247,18 +397,8 @@ function getStatusLabel(status: string) {
   color: var(--text-muted);
 }
 
-.create-btn {
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
-  border: none;
-  border-radius: 12px;
-  padding: 12px 24px;
-  font-weight: 600;
-  transition: all 0.3s;
-}
-
-.create-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 25px rgba(var(--primary-rgb), 0.4);
+.stats-row {
+  margin-bottom: 24px;
 }
 
 .stat-card {
@@ -271,6 +411,12 @@ function getStatusLabel(status: string) {
   opacity: 0;
 }
 
+.stat-content {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
 .stat-icon {
   width: 48px;
   height: 48px;
@@ -278,11 +424,11 @@ function getStatusLabel(status: string) {
   align-items: center;
   justify-content: center;
   border-radius: 14px;
-  margin-bottom: 16px;
+  flex-shrink: 0;
 }
 
 .stat-value {
-  font-size: 40px;
+  font-size: 28px;
   font-weight: 700;
   line-height: 1;
 }
@@ -316,15 +462,44 @@ function getStatusLabel(status: string) {
   padding: 80px 40px;
 }
 
+.empty-state.compact {
+  padding: 56px 32px;
+}
+
 .empty-icon {
   width: 100px;
   height: 100px;
   margin: 0 auto 24px;
-  background: var(--border-color);
+  background: var(--primary-bg);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.error-state {
+  padding: 72px 32px;
+  text-align: center;
+}
+
+.error-state .error-icon {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 18px;
+  display: grid;
+  place-items: center;
+  color: var(--error-color);
+  background: rgba(var(--error-rgb), 0.08);
+  border-radius: 24px;
+}
+
+.error-state h3 {
+  margin-bottom: 8px;
+}
+
+.error-state p {
+  margin-bottom: 22px;
+  color: var(--text-secondary);
 }
 
 .empty-title {
@@ -544,5 +719,72 @@ function getStatusLabel(status: string) {
 
 :deep(.delete-confirm-btn) {
   background: var(--error-color);
+}
+
+@media (max-width: 980px) {
+  .planning-hero {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .page-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 768px) {
+  .planning-hero {
+    padding: 24px 20px;
+    border-radius: 16px;
+  }
+
+  .hero-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .hero-actions .el-button {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .list-controls {
+    flex-wrap: wrap;
+  }
+
+  .list-controls .el-input {
+    width: 100%;
+  }
+
+  .list-controls .el-select {
+    flex: 1;
+    min-width: 130px;
+  }
+
+  .stats-row .el-col {
+    margin-bottom: 12px;
+  }
+
+  .trip-card {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 16px;
+    padding: 18px;
+  }
+
+  .trip-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+
+  .trip-actions .el-button {
+    margin-left: 0;
+    padding: 8px;
+  }
+
+  :deep(.create-dialog) {
+    width: calc(100vw - 24px) !important;
+  }
 }
 </style>

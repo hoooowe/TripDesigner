@@ -5,7 +5,7 @@ const TOKEN_KEY = 'trip_designer_token'
 
 const request = axios.create({
   baseURL: '/api',
-  timeout: 600000,
+  timeout: 30000,
 })
 
 request.interceptors.request.use((config) => {
@@ -29,28 +29,25 @@ const errorMessages: Record<number, string> = {
   504: '网关超时，请稍后重试',
 }
 
-const bizErrorMessages: Record<string, string> = {
-  AUTH_TOKEN_INVALID: '登录已过期，请重新登录',
-  AUTH_USER_NOT_FOUND: '用户不存在，请重新登录',
-  AUTH_PASSWORD_ERROR: '密码错误，请重试',
-  AUTH_USER_DISABLED: '用户已被禁用，请联系管理员',
-  CONV_NOT_FOUND: '对话不存在或已被删除',
-  CONV_NOT_OWNER: '无权访问此对话',
-  TRIP_NOT_FOUND: '行程不存在或已被删除',
-  TRIP_NOT_OWNER: '无权访问此行程',
-  TRIP_NOT_EDITABLE: '行程已发布，无法编辑',
-  PRICE_MONITOR_NOT_FOUND: '价格监测不存在或已被删除',
-  PRICE_MONITOR_NOT_OWNER: '无权访问此价格监测',
-  COMMUNITY_POST_NOT_FOUND: '帖子不存在或已被删除',
-  COMMUNITY_COMMENT_NOT_FOUND: '评论不存在或已被删除',
-  TEAM_NOT_FOUND: '队伍不存在或已解散',
-  TEAM_NOT_OWNER: '无权管理此队伍',
-  TEAM_ALREADY_MEMBER: '您已经是该队伍成员',
-  TEAM_NOT_MEMBER: '您不是该队伍成员',
-  CHECKIN_NOT_FOUND: '签到记录不存在',
-  CHECKIN_ALREADY_EXISTS: '今天已经签到过了',
-  AI_GENERATION_FAILED: 'AI生成失败，请稍后重试',
-  INVALID_REQUEST: '请求参数错误，请检查输入内容',
+const bizErrorMessages: Record<number, string> = {
+  1001: '登录已过期，请重新登录',
+  1002: '登录凭证已失效，请重新登录',
+  1003: '邮箱或密码错误，请重试',
+  2001: '该邮箱已注册',
+  2002: '用户不存在，请重新登录',
+  2003: '用户已被禁用，请联系管理员',
+  3001: '行程不存在或已被删除',
+  3002: '无权访问此行程',
+  3003: '行程日期不存在或已被删除',
+  3004: '无权访问此行程日期',
+  3005: '行程活动不存在或已被删除',
+  3006: '目的地不存在',
+  4001: '对话不存在或已被删除',
+  4002: '无权访问此对话',
+  5001: 'AI 生成失败，请稍后重试',
+  6001: '旅行体验不存在或已被删除',
+  7001: '偏好不存在或已被删除',
+  8001: '没有权限执行此操作',
 }
 
 function getErrorMessage(error: any): string {
@@ -93,9 +90,12 @@ request.interceptors.response.use(
       error.code = resData.code
       return Promise.reject(error)
     }
+    const hasDataEnvelope = resData !== null
+      && typeof resData === 'object'
+      && Object.prototype.hasOwnProperty.call(resData, 'data')
     return {
       ...response,
-      data: resData?.data ?? resData,
+      data: hasDataEnvelope ? resData.data : resData,
     }
   },
   (error) => {

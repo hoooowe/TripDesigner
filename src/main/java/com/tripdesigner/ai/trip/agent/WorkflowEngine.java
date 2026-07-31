@@ -280,7 +280,9 @@ public class WorkflowEngine {
         } catch (Exception e) {
             log.error("[WorkflowEngine] Workflow failed for user={}", userId, e);
             try {
-                sessionRepo.updateStatus(sessionId, WorkflowStatus.FAILED, e.getMessage());
+                if (!isSessionCancelled(sessionId)) {
+                    sessionRepo.updateStatus(sessionId, WorkflowStatus.FAILED, e.getMessage());
+                }
             } catch (Exception markEx) {
                 log.warn("[WorkflowEngine] Failed to mark session {} as FAILED", sessionId, markEx);
             }
@@ -340,7 +342,9 @@ public class WorkflowEngine {
         } catch (Exception e) {
             log.error("[WorkflowEngine] Streaming workflow failed for user={}", userId, e);
             try {
-                sessionRepo.updateStatus(sessionId, WorkflowStatus.FAILED, e.getMessage());
+                if (!isSessionCancelled(sessionId)) {
+                    sessionRepo.updateStatus(sessionId, WorkflowStatus.FAILED, e.getMessage());
+                }
             } catch (Exception markEx) {
                 log.warn("[WorkflowEngine] Failed to mark session {} as FAILED", sessionId, markEx);
             }
@@ -1025,15 +1029,37 @@ public class WorkflowEngine {
      * 单个 Agent 执行中不可中断（LLM 调用阻塞）。
      *
      * @param sessionId 工作流会话 ID
+     * @param userId 当前用户 ID，用于校验会话归属
      */
-    public void cancel(Long sessionId) {
+    public void cancel(Long sessionId, Long userId) {
+        WorkflowSession session = sessionRepo.findById(sessionId)
+                .orElseThrow(() -> new BizException(
+                        ResultCode.AI_GENERATION_FAILED, "Workflow session not found: " + sessionId));
+        if (!session.getUserId().equals(userId)) {
+            throw new BizException(
+                    ResultCode.PERMISSION_DENIED, "Workflow session does not belong to current user");
+        }
+        if (session.getStatus() == WorkflowStatus.COMPLETED
+                || session.getStatus() == WorkflowStatus.FAILED
+                || session.getStatus() == WorkflowStatus.CANCELLED) {
+            throw new BizException(
+                    ResultCode.AI_GENERATION_FAILED, "Workflow session is already finished: " + sessionId);
+        }
+
         AtomicBoolean flag = cancelFlags.get(sessionId);
         if (flag == null) {
             throw new BizException(ResultCode.AI_GENERATION_FAILED,
-                    "Workflow session not found or already completed: " + sessionId);
+                    "Workflow is not running on this server: " + sessionId);
         }
         flag.set(true);
+        sessionRepo.updateStatus(sessionId, WorkflowStatus.CANCELLED, "cancelled by user");
         log.info("[WorkflowEngine] Cancel requested for session {}", sessionId);
+    }
+
+    private boolean isSessionCancelled(Long sessionId) {
+        return sessionRepo.findById(sessionId)
+                .map(session -> session.getStatus() == WorkflowStatus.CANCELLED)
+                .orElse(false);
     }
 
     /**
@@ -1096,14 +1122,29 @@ public class WorkflowEngine {
      * 查询工作流执行详情，包含会话信息和所有步骤记录。
      *
      * @param sessionId 工作流会话 ID
+     * @param userId 当前用户 ID，用于校验会话归属
      * @return 工作流执行详情
      * @throws BizException 会话不存在时抛出
      */
-    public WorkflowDetails getWorkflowDetails(Long sessionId) {
+    public WorkflowDetails getWorkflowDetails(Long sessionId, Long userId) {
         WorkflowSession session = sessionRepo.findById(sessionId)
                 .orElseThrow(() -> new BizException(ResultCode.AI_GENERATION_FAILED, "Workflow session not found"));
+        if (!session.getUserId().equals(userId)) {
+            throw new BizException(ResultCode.PERMISSION_DENIED, "Workflow session does not belong to current user");
+        }
         List<WorkflowStep> steps = stepRepo.findBySessionId(sessionId);
         return new WorkflowDetails(session, steps);
+    }
+
+    /**
+     * 查询当前用户最近一个仍在执行的工作流，用于页面刷新或跨路由后恢复进度。
+     */
+    public WorkflowDetails getLatestActiveWorkflow(Long userId) {
+        return sessionRepo.findLatestActiveByUserId(userId)
+                .map(session -> new WorkflowDetails(
+                        session,
+                        stepRepo.findBySessionId(session.getId())))
+                .orElse(null);
     }
 
     /**

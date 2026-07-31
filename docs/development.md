@@ -262,6 +262,9 @@ npm run dev
 npm run build
 
 # 类型检查
+npx vue-tsc -b
+
+# ESLint 自动修复
 npm run lint
 ```
 
@@ -286,10 +289,27 @@ frontend/src/
 
 - 使用 Composition API
 - 组件命名使用 PascalCase
-- 路由命名使用 kebab-case
+- 路由 `path` 使用 kebab-case，路由 `name` 使用 PascalCase
 - API 接口统一在 `api/` 目录定义
 - 状态管理使用 Pinia
 - 类型定义统一在 `types/api.ts`
+
+### 用户界面约定
+
+- 登录、注册、公开分享和 404 使用公共布局；登录后业务页面使用应用布局。
+- 详情、编辑等子路由通过 `meta.activeMenu` 指定侧栏当前态。
+- 数据页面应明确处理加载、失败、空数据和正常内容四种状态；失败态必须提供局部重试。
+- 长表单应保留用户输入；长时间 AI 任务需要依靠持久化工作流状态恢复。
+- 可点击元素优先使用原生按钮或链接，并提供键盘焦点、`aria-current`、`aria-pressed` 等必要语义。
+- 动画需要兼容 `prefers-reduced-motion`，移动端不得依赖固定桌面侧栏。
+
+### 请求与超时
+
+- 普通 Axios 请求默认超时为 30 秒。
+- 明确需要长时间等待的同步 AI 请求可以单独设置 10 分钟超时。
+- SSE 使用 `fetch` 流式读取，不沿用 Axios 默认超时。
+- 响应解包必须保留服务端显式返回的 `data: null`，不能用空值合并将其替换成响应外层对象。
+- 页面需要展示持久错误状态时，可以同时使用全局提示，但不能只依赖短暂 Toast。
 
 ## CI/CD
 

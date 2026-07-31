@@ -155,17 +155,25 @@ public class MultiAgentController {
     @GetMapping("/{sessionId}")
     public Result<WorkflowEngine.WorkflowDetails> getDetails(
             @Parameter(description = "工作流会话 ID") @PathVariable Long sessionId) {
-        requireAuth();
-        WorkflowEngine.WorkflowDetails details = workflowEngine.getWorkflowDetails(sessionId);
+        UserContext ctx = requireAuth();
+        WorkflowEngine.WorkflowDetails details = workflowEngine.getWorkflowDetails(sessionId, ctx.userId());
         return Result.success(details);
+    }
+
+    @Operation(summary = "查询当前运行中的工作流",
+            description = "返回当前用户最近一个 PENDING/RUNNING 工作流；没有运行中任务时 data 为 null")
+    @GetMapping("/active")
+    public Result<WorkflowEngine.WorkflowDetails> getActiveWorkflow() {
+        UserContext ctx = requireAuth();
+        return Result.success(workflowEngine.getLatestActiveWorkflow(ctx.userId()));
     }
 
     @Operation(summary = "取消工作流", description = "协作式取消，在下一个 Agent 执行前生效")
     @PostMapping("/{sessionId}/cancel")
     public Result<Void> cancel(
             @Parameter(description = "工作流会话 ID") @PathVariable Long sessionId) {
-        requireAuth();
-        workflowEngine.cancel(sessionId);
+        UserContext ctx = requireAuth();
+        workflowEngine.cancel(sessionId, ctx.userId());
         return Result.success(null);
     }
 

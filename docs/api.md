@@ -83,9 +83,48 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |------|------|------|------|
-| POST | `/ai/workflow/generate` | 是 | 执行完整多 Agent 工作流 |
-| GET | `/ai/workflow/{sessionId}` | 是 | 查看工作流执行详情 |
-| POST | `/ai/workflow/{sessionId}/cancel` | 是 | 取消工作流 |
+| POST | `/ai/workflow/generate` | 是 | 同步执行完整工作流，可能长时间阻塞 |
+| POST | `/ai/workflow/generate/async` | 是 | JVM 内异步执行；服务器重启会丢失任务 |
+| POST | `/ai/workflow/generate/mq` | 是 | 投递到 RabbitMQ 异步执行 |
+| POST | `/ai/workflow/generate/stream` | 是 | 通过 SSE 实时返回 Agent 进度和内容 |
+| GET | `/ai/workflow/active` | 是 | 返回当前用户最近一个 `PENDING/RUNNING` 工作流；没有时 `data` 为 `null` |
+| GET | `/ai/workflow/{sessionId}` | 是 | 查看本人工作流的会话状态和步骤详情 |
+| POST | `/ai/workflow/{sessionId}/cancel` | 是 | 取消本人在当前执行实例中运行的工作流 |
+| GET | `/ai/workflow/trip/{tripId}` | 是 | 查询本人由工作流生成的行程详情 |
+
+### 工作流详情
+
+`GET /ai/workflow/{sessionId}` 和 `GET /ai/workflow/active` 的非空数据结构如下：
+
+```json
+{
+  "session": {
+    "id": 101,
+    "conversationId": 202,
+    "userId": 1,
+    "status": "RUNNING",
+    "errorMessage": null,
+    "createdAt": "2026-07-30T02:00:00Z",
+    "updatedAt": "2026-07-30T02:01:00Z",
+    "completedAt": null
+  },
+  "steps": [
+    {
+      "id": 301,
+      "sessionId": 101,
+      "agentName": "planner",
+      "status": "COMPLETED",
+      "outputResult": "...",
+      "errorMessage": null,
+      "iteration": 1,
+      "startedAt": "2026-07-30T02:00:01Z",
+      "completedAt": "2026-07-30T02:00:20Z"
+    }
+  ]
+}
+```
+
+详情查询和取消操作都会校验工作流归属。工作流正常结束时状态写为 `COMPLETED`，用户取消时写为 `CANCELLED`。
 
 ## 体验分享
 
@@ -141,7 +180,11 @@
 | POST | `/price-monitors` | 是 | 创建价格监测 |
 | GET | `/price-monitors` | 是 | 监测列表 |
 | GET | `/price-monitors/{id}` | 是 | 监测详情 |
+| PUT | `/price-monitors/{id}/cancel` | 是 | 停止监测 |
 | DELETE | `/price-monitors/{id}` | 是 | 删除监测 |
+| GET | `/price-monitors/trains` | 是 | 查询火车价格候选项 |
+
+当前价格监测接口会记录目标价触发状态，但尚未提供站内信或邮件等可验证的通知送达接口。
 
 ## 多模态
 
@@ -205,7 +248,13 @@
 | 错误码 | 说明 |
 |--------|------|
 | 1001 | 无效 Token |
-| 1002 | 用户未登录 |
-| 2001 | 行程不存在 |
-| 3001 | AI 生成失败 |
-| 4001 | 参数校验失败 |
+| 1002 | Refresh Token 已撤销 |
+| 1003 | 登录凭证无效 |
+| 2001 | 邮箱已存在 |
+| 2002 | 用户不存在 |
+| 3001 | 行程不存在 |
+| 3002 | 行程不属于当前用户 |
+| 4001 | 对话不存在 |
+| 4002 | 对话不属于当前用户 |
+| 5001 | AI 生成失败 |
+| 8001 | 权限不足 |

@@ -10,12 +10,18 @@ export const useTripStore = defineStore('trip', () => {
   const trips = ref<TripVO[]>([])
   const currentTrip = ref<TripDetailVO | null>(null)
   const loading = ref(false)
+  const listError = ref('')
 
   async function fetchTrips() {
     loading.value = true
+    listError.value = ''
     try {
       const res = await tripApi.list()
       trips.value = res.data
+      return true
+    } catch (error: any) {
+      listError.value = error?.message || '行程加载失败，请稍后重试'
+      return false
     } finally {
       loading.value = false
     }
@@ -58,5 +64,5 @@ export const useTripStore = defineStore('trip', () => {
     }
   }
 
-  return { trips, currentTrip, loading, fetchTrips, fetchTrip, createTrip, deleteTrip }
+  return { trips, currentTrip, loading, listError, fetchTrips, fetchTrip, createTrip, deleteTrip }
 })

@@ -60,9 +60,12 @@ async function handleLogin() {
             <el-icon class="input-icon"><Message /></el-icon>
             <el-input
               v-model="email"
+              type="email"
+              name="email"
+              autocomplete="email"
+              aria-label="邮箱地址"
               placeholder="邮箱地址"
               size="large"
-              @keyup.enter="handleLogin"
             />
           </div>
         </el-form-item>
@@ -73,10 +76,12 @@ async function handleLogin() {
             <el-input
               v-model="password"
               type="password"
+              name="password"
+              autocomplete="current-password"
+              aria-label="密码"
               placeholder="密码"
               size="large"
               show-password
-              @keyup.enter="handleLogin"
             />
           </div>
         </el-form-item>
@@ -89,8 +94,8 @@ async function handleLogin() {
           type="primary"
           size="large"
           :loading="isLoading"
+          native-type="submit"
           class="login-btn"
-          @click="handleLogin"
         >
           登录
         </el-button>

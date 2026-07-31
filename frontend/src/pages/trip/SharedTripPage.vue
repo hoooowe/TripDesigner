@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { shareApi } from '@/api/share'
 import type { TripDetailVO } from '@/types/api'
+import { MagicStick } from '@element-plus/icons-vue'
 
 const route = useRoute()
+const router = useRouter()
 const token = computed(() => String(route.params.token || ''))
 
 const loading = ref(true)
@@ -97,6 +99,18 @@ onMounted(fetchTrip)
 
 <template>
   <div class="shared-trip-page">
+    <header class="public-header">
+      <button type="button" class="public-brand" aria-label="返回 Trip Designer 首页" @click="router.push('/')">
+        <span class="public-brand-icon"><el-icon><MagicStick /></el-icon></span>
+        <span>
+          <strong>Trip Designer</strong>
+          <small>AI 旅行设计师</small>
+        </span>
+      </button>
+      <el-button type="primary" :icon="MagicStick" @click="router.push('/ai/generate')">
+        创建我的行程
+      </el-button>
+    </header>
     <div class="shared-container">
       <!-- 加载中：骨架屏 -->
       <div v-if="loading" class="content-wrapper">
@@ -262,6 +276,49 @@ onMounted(fetchTrip)
   background: linear-gradient(180deg, #f0f5ff 0%, #f5f7fa 100%);
   padding: 32px 16px;
   box-sizing: border-box;
+}
+
+.public-header {
+  max-width: 960px;
+  margin: 0 auto 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.public-brand {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  color: var(--text-primary);
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+
+.public-brand-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: white;
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-light));
+  border-radius: 11px;
+  box-shadow: var(--shadow-md);
+}
+
+.public-brand strong,
+.public-brand small {
+  display: block;
+}
+
+.public-brand small {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .shared-container {
@@ -561,6 +618,18 @@ onMounted(fetchTrip)
 @media (max-width: 600px) {
   .shared-trip-page {
     padding: 16px 12px;
+  }
+
+  .public-header {
+    margin-bottom: 16px;
+  }
+
+  .public-header .el-button {
+    padding-inline: 12px;
+  }
+
+  .public-header .el-button :deep(span) {
+    font-size: 12px;
   }
 
   .trip-header-card :deep(.el-card__body),

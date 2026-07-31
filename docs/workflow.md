@@ -16,7 +16,7 @@
     └──────────┬──────────┘
                │
     ┌──────────┴──────────┐
-    │    [并行执行]        │ Transport + Dining + Sightseeing + Accommodation + Budget
+    │    [并行执行]        │ Transport + Dining + Sightseeing + Accommodation + Budget + Weather
     └──────────┬──────────┘
                │
     ┌──────────┴──────────┐
@@ -42,6 +42,7 @@
 | **Sightseeing** | 推荐景点 | Planner 输出 | 景点、门票、时长 |
 | **Accommodation** | 推荐住宿 | Planner 输出 | 酒店、价格、设施 |
 | **Budget** | 预算分配优化 | 各 Agent 输出 | 分类预算、建议 |
+| **Weather** | 分析天气影响 | Planner 输出、天气预报 | 天气风险、行程调整、装备建议 |
 | **Activity** | 每日详细计划 | 所有 Agent 输出 | 时间表、活动 |
 | **Reflection** | 审查完善 | 所有 Agent 输出 | 改进建议、总结、经验提取 |
 
@@ -68,6 +69,7 @@ AgentContext
     ├── sightseeing_output
     ├── accommodation_output
     ├── budget_output
+    ├── weather_output
     ├── activity_output
     └── reflection_output
 ```
@@ -172,6 +174,25 @@ AI 可以调用以下工具获取系统信息：
 | `complete` | 工作流完成 | sessionId |
 | `error` | 工作流错误 | error |
 
+## 前端进度恢复
+
+AI 生成页采用“SSE 实时展示 + 持久化状态轮询”的组合：
+
+1. 首次提交使用 `POST /ai/workflow/generate/stream`，实时展示 Agent 开始、输出、结束和失败事件。
+2. 工作流会话与步骤持续写入 `workflow_sessions`、`workflow_steps`。
+3. 页面重新打开时调用 `GET /ai/workflow/active`。
+4. 若存在本人最近的 `PENDING/RUNNING` 会话，前端恢复步骤输出并每 2 秒调用 `GET /ai/workflow/{sessionId}`。
+5. 状态变为 `COMPLETED`、`FAILED` 或 `CANCELLED` 后停止轮询。
+
+AI 表单内容同时保存在浏览器本地草稿中，生成成功后清除。接口返回的显式 `data: null` 会保留为 `null`，用于区分“没有运行中任务”和异常响应。
+
+### 状态与权限约束
+
+- 工作流正常完成必须同时写入 `status=COMPLETED` 和 `completedAt`。
+- 详情与取消接口必须校验 `session.userId` 与当前用户一致。
+- 用户取消后保持 `CANCELLED`，异常处理不得再覆盖为 `FAILED`。
+- 当前取消标志仍保存在执行实例内存中，因此跨实例取消、消息队列待执行任务取消和完成任务消息中心仍属于后续工作。
+
 ## 记忆回路
 
 ReflectionAgent 输出中的 MEMORY 标签会自动落库：
@@ -212,7 +233,7 @@ ReflectionAgent 输出中的 MEMORY 标签会自动落库：
 
 ### Agent 知识库接口
 
-[KnowledgeAgentService](file:///Users/wenhao/code/Java/TripDesigner/src/main/java/com/tripdesigner/knowledge/agent/KnowledgeAgentService.java) 为每个 Agent 提供专用接口：
+`KnowledgeAgentService` 为每个 Agent 提供专用接口：
 
 | Agent | 接口方法 | 说明 |
 |-------|----------|------|
