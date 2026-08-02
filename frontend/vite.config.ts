@@ -27,12 +27,11 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },
   },
   build: {
-    outDir: '../src/main/resources/static',
+    outDir: '../services/trip-core-service/src/main/resources/static',
     emptyOutDir: true,
   },
 })

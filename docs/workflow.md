@@ -85,10 +85,10 @@ AgentContext
 
 ## 并行执行优化
 
-为提升性能，5 个独立 Agent 支持并行执行：
+为缩短等待时间，6 个相互独立的专业 Agent 支持并行执行：
 
 ```
-Planner（串行）→ [Transport, Dining, Sightseeing, Accommodation, Budget]（并行）→ Activity（串行）→ Reflection（串行）
+Planner（串行）→ [Transport, Dining, Sightseeing, Accommodation, Budget, Weather]（并行）→ Activity（串行）→ Reflection（串行）
 ```
 
 ### 并行执行细节
@@ -96,7 +96,7 @@ Planner（串行）→ [Transport, Dining, Sightseeing, Accommodation, Budget]�
 - 使用 `CompletableFuture` 实现并发
 - 每个 Agent 在独立线程中执行
 - 实时推送流式输出到前端
-- 性能提升约 80%，总耗时从 5 分钟降至 1 分钟左右
+- 并行阶段耗时主要由最慢的 Agent 决定；实际总耗时取决于模型延迟、重试次数和外部数据源响应
 
 ## 缓存策略
 
@@ -178,10 +178,10 @@ AI 可以调用以下工具获取系统信息：
 
 AI 生成页采用“SSE 实时展示 + 持久化状态轮询”的组合：
 
-1. 首次提交使用 `POST /ai/workflow/generate/stream`，实时展示 Agent 开始、输出、结束和失败事件。
+1. 首次提交使用 `POST /api/ai/workflow/generate/stream`，实时展示 Agent 开始、输出、结束和失败事件。
 2. 工作流会话与步骤持续写入 `workflow_sessions`、`workflow_steps`。
-3. 页面重新打开时调用 `GET /ai/workflow/active`。
-4. 若存在本人最近的 `PENDING/RUNNING` 会话，前端恢复步骤输出并每 2 秒调用 `GET /ai/workflow/{sessionId}`。
+3. 页面重新打开时调用 `GET /api/ai/workflow/active`。
+4. 若存在本人最近的 `PENDING/RUNNING` 会话，前端恢复步骤输出并每 2 秒调用 `GET /api/ai/workflow/{sessionId}`。
 5. 状态变为 `COMPLETED`、`FAILED` 或 `CANCELLED` 后停止轮询。
 
 AI 表单内容同时保存在浏览器本地草稿中，生成成功后清除。接口返回的显式 `data: null` 会保留为 `null`，用于区分“没有运行中任务”和异常响应。

@@ -28,6 +28,7 @@ target/
 .env
 application-local.yml
 application-local.properties
+!services/trip-core-service/src/main/resources/application-local.yml
 *.key
 *.pem
 *.jks
@@ -61,10 +62,10 @@ frontend/tsconfig.tsbuildinfo
 # ====================
 # Frontend Build Artifacts
 # (Generated during build, should NOT be committed)
-# Vite builds to ../src/main/resources/static
+# Vite builds to ../services/trip-core-service/src/main/resources/static
 # ====================
-src/main/resources/static/assets/
-src/main/resources/static/index.html
+services/trip-core-service/src/main/resources/static/assets/
+services/trip-core-service/src/main/resources/static/index.html
 
 # ====================
 # Misc

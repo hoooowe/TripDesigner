@@ -24,7 +24,7 @@ Trip Designer 是一款 AI 驱动的旅行规划工具，核心能力包括：
 | 功能               | 说明                                                                        |
 | ---------------- | ------------------------------------------------------------------------- |
 | 🧠 **AI 多智能体协作** | 9 个专业 Agent 协同工作，涵盖规划、交通、餐饮、景点、住宿、预算、天气、活动、复盘                             |
-| ⚡ **并行执行**       | Transport/Dining/Sightseeing/Accommodation/Budget 5 个 Agent 并行执行 |
+| ⚡ **并行执行**       | Transport/Dining/Sightseeing/Accommodation/Budget/Weather 6 个 Agent 并行执行 |
 | 📝 **智能行程生成**    | 用户输入自然语言需求，AI 自动生成完整行程（含每日活动和预算分配）                                        |
 | 🔄 **任务恢复**       | AI 生成进度持久化，刷新或离开页面后可恢复仍在运行的工作流                                               |
 | 🔍 **RAG 语义检索**  | 使用 PostgreSQL pgvector 实现用户记忆和目的地知识的向量化存储与语义检索                            |
@@ -50,6 +50,11 @@ Trip Designer 是一款 AI 驱动的旅行规划工具，核心能力包括：
 | --------------- | ------ | ---------------------- |
 | Java            | 21     | 主语言                    |
 | Spring Boot     | 3.3.5  | Web 框架                 |
+| Spring Cloud    | 2023.0.3 | 网关、负载均衡、服务治理         |
+| Spring Cloud Alibaba | 2023.0.3.4 | Nacos、Sentinel、Seata |
+| Spring Cloud OpenFeign | 4.1.3 | 声明式服务间调用与负载均衡 |
+| Seata | 2.1.0 | AI 配额与工作流创建的 AT 全局事务 |
+| RabbitMQ | 3.13 | AI 工作流异步削峰、Outbox/Inbox、死信 |
 | Spring AI       | 1.0.0  | AI/LLM 集成              |
 | Spring Security | 6.x    | 认证授权                   |
 | MyBatis Plus    | 3.5.9  | ORM 框架                 |
@@ -77,7 +82,29 @@ Trip Designer 是一款 AI 驱动的旅行规划工具，核心能力包括：
 
 ### 整体架构
 
-![架构图](docs/架构图.png)
+项目已切换为 Spring Cloud Alibaba 多模块架构，并采用绞杀者模式渐进拆分：
+
+![Trip Designer 当前微服务架构](docs/架构图.png)
+
+架构图的可编辑源文件见 [docs/架构图.drawio](docs/架构图.drawio)，历史版本保留在 [docs/架构图v1.png](docs/架构图v1.png)。
+
+```text
+Vue / 外部调用方
+       │ /api/**
+       ▼
+trip-gateway :8080
+       ├── /api/auth/**、/api/user/** ──► trip-identity-service :8082
+       └── 其余 /api/** ───────────────► trip-core-service :8081
+                                     │
+                  OpenFeign + Seata AT
+                                     │
+                 trip-identity-service
+
+ Nacos（注册 + 配置）/ Sentinel（流控降级）/ Seata Server
+ PostgreSQL / Redis / RabbitMQ（Outbox + Inbox + DLQ）/ pgvector / LLM
+```
+
+所有客户端只访问网关。Docker/cloud 模式通过 Nacos 使用 `lb://` 发现服务；local 模式使用固定地址，Nacos 不可用也能开发。完整设计、边界和后续拆分顺序见 [微服务架构文档](docs/microservices-architecture.md)。
 
 ### 分层架构（DDD）
 
@@ -99,42 +126,23 @@ Trip Designer 是一款 AI 驱动的旅行规划工具，核心能力包括：
 └───────────────────────────────────────────────┘
 ```
 
-### 包结构
+### 工程结构
 
 ```
-com.tripdesigner/
-├── TripDesignerApplication.java     # Spring Boot 启动类
-├── ai/                              # AI 模块
-│   ├── api/                         # AI API 控制器
-│   ├── config/                      # Spring AI 配置
-│   ├── rag/                         # RAG 语义检索
-│   ├── tool/                        # AI 工具函数
-│   └── trip/                        # 行程规划引擎
-│       ├── agent/                   # 8 个专业 Agent
-│       └── workflow/                # 工作流管理
-├── auth/                            # 认证模块
-├── conversation/                    # 对话模块
-├── experience/                      # 体验分享模块
-├── memory/                          # 记忆偏好模块
-├── trip/                            # 行程核心模块
-├── user/                            # 用户模块
-├── community/                       # 旅行社区模块
-├── team/                            # 旅行组队模块
-├── price/                           # 价格监测模块
-├── multimodal/                      # 多模态模块
-├── knowledge/                       # 全球旅行知识库模块
-│   ├── api/                         # REST API
-│   ├── application/                 # 应用服务
-│   ├── domain/                      # 领域实体与仓储接口
-│   ├── infrastructure/              # 持久化实现
-│   ├── embedding/                   # 嵌入服务（可插拔）
-│   ├── rag/                         # RAG 检索层
-│   ├── crawler/                     # 数据采集器
-│   ├── parser/                      # 数据解析器
-│   ├── chunker/                     # 语义切分器
-│   ├── pipeline/                    # 知识处理管道
-│   └── scheduler/                   # 定时同步
-└── common/                          # 公共基础设施
+TripDesigner/
+├── pom.xml                          # Maven 聚合父工程与统一 BOM
+├── services/
+│   ├── trip-gateway/                # API 网关、路由、CORS、请求 ID
+│   ├── trip-identity-service/       # 注册、登录、Token、用户资料
+│   └── trip-core-service/           # 行程、AI、知识库、社区等领域
+│       └── src/main/java/com/tripdesigner/
+│           ├── ai/                  # 多 Agent 与 RAG
+│           ├── trip/                # 行程核心
+│           ├── community/           # 社区
+│           ├── knowledge/           # 全球旅行知识库
+│           └── ...                  # 其余待渐进拆分领域
+├── frontend/                        # Vue 3 客户端
+└── docs/                            # 架构、API、数据库与开发文档
 ```
 
 ***
@@ -146,7 +154,7 @@ com.tripdesigner/
 | **auth**         | JWT + Refresh Token 双令牌认证，Redis 存储刷新令牌      |
 | **trip**         | 行程核心模块，Trip → TripDay → TripActivity 三层数据结构 |
 | **conversation** | AI 对话管理，支持多轮对话和消息记录                         |
-| **ai**           | 项目核心亮点，8 个专业 Agent 协作生成行程                   |
+| **ai**           | 项目核心亮点，9 个专业 Agent 协作生成行程                   |
 | **memory**       | 用户偏好和旅行记忆，支持 RAG 语义检索                       |
 | **experience**   | 旅行体验分享，关联行程/日活动，支持评分和标签                     |
 | **community**    | 旅行社区，帖子发布、评论、点赞、收藏                          |
@@ -165,7 +173,7 @@ com.tripdesigner/
 - Docker & Docker Compose
 - Node.js 20+
 
-### 启动步骤
+### 启动步骤（完整微服务模式）
 
 ```bash
 # 1. 克隆项目
@@ -175,18 +183,30 @@ git clone <repo-url> && cd TripDesigner
 cp .env.example .env
 # 编辑 .env，填入 AI_API_KEY
 
-# 3. 启动中间件（PostgreSQL + Redis）
-docker compose up -d postgres redis
+# 3. 构建并启动 Nacos、网关、身份服务、核心服务及中间件
+docker compose --profile microservices up -d --build
 
-# 4. 启动后端（Flyway 自动执行数据库迁移）
-./mvnw spring-boot:run
-
-# 5. 启动前端
+# 4. 启动前端
 cd frontend
 npm install
 npm run dev
 # 访问 http://localhost:3000
 ```
+
+网关入口为 `http://localhost:8080`，Nacos 控制台为 `http://localhost:8848/nacos`，Seata 控制台为 `http://localhost:7091`，RabbitMQ 控制台为 `http://localhost:15672`。数据库迁移只由 `trip-core-service` 执行，避免多个服务争抢 Flyway 锁。
+
+只调试 Java 代码时可使用轻量 local 模式：
+
+```bash
+docker compose up -d postgres-trip redis-trip rabbitmq-trip
+./mvnw -pl services/trip-core-service spring-boot:run
+# 另一个终端
+./mvnw -pl services/trip-gateway spring-boot:run
+```
+
+local 模式下身份路由暂时回落到 core-service，因此无需同时启动 identity-service；cloud 模式会自动切换到 Nacos 中的独立身份服务。
+
+推荐的 AI 生成接口为 `POST /api/ai/workflow/generate/mq`。客户端应为一次用户操作生成一个 `X-Idempotency-Key`，网络重试时复用同一个值；服务会返回首次创建的工作流，不重复扣减额度或投递任务。
 
 ***
 
@@ -198,7 +218,8 @@ npm run dev
 | 数据库设计  | [docs/database.md](docs/database.md)       | 表结构、字段说明、设计决策            |
 | AI 工作流 | [docs/workflow.md](docs/workflow.md)       | 多智能体工作流设计、Agent 职责、个性化机制 |
 | 开发指南   | [docs/development.md](docs/development.md) | 开发规范、命名约定、测试、部署          |
+| 微服务架构 | [docs/microservices-architecture.md](docs/microservices-architecture.md) | 服务边界、流量、配置、数据与迁移策略 |
+| 架构图 | [docs/架构图.png](docs/架构图.png) / [可编辑源文件](docs/架构图.drawio) | 当前微服务运行时拓扑与组件关系 |
 | 后续体验优化 | [docs/user-experience-review.md](docs/user-experience-review.md) | 仅保留尚未完成的用户体验优化项与验收标准 |
-| 架构图    | [docs/架构图.png](docs/架构图.png)               | 系统架构可视化图                 |
 
 ***

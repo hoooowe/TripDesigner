@@ -1,5 +1,7 @@
 # 开发指南
 
+本文面向本地开发与交付。服务边界和调用链先阅读 [微服务架构](microservices-architecture.md)，接口路径查阅 [API 文档](api.md)，数据库所有权与迁移规则查阅 [数据库设计](database.md)。
+
 ## 代码风格
 
 ### 包结构
@@ -189,15 +191,23 @@ mybatis-plus:
 ### 全部测试
 
 ```bash
-# 全部测试（含集成测试，需要 Docker）
+# 全部测试；Docker 可用时运行 Testcontainers 集成测试，否则自动跳过
 ./mvnw test
 ```
+
+### CI 质量门禁
+
+```bash
+./mvnw -B -ntp verify
+```
+
+`verify` 还会生成 JaCoCo 报告并检查覆盖率。当前以项目实测覆盖率建立 10% 基线，后续新增测试时只允许上调，不能降低。
 
 ### 冒烟测试
 
 ```bash
 # AI 模型冒烟测试
-curl "http://localhost:8080/ai/smoke?prompt=hello"
+curl "http://localhost:8080/api/ai/smoke?prompt=hello"
 ```
 
 ## 部署
@@ -208,20 +218,23 @@ curl "http://localhost:8080/ai/smoke?prompt=hello"
 # 构建
 ./mvnw clean package -DskipTests
 
-# 启动全部服务
-docker compose up -d --build
+# 启动 Nacos、Seata、网关、身份服务、核心服务及中间件
+docker compose --profile microservices up -d --build
 ```
 
 ### 本地开发
 
 ```bash
 # 1. 启动中间件
-docker compose up -d postgres redis
+docker compose up -d postgres-trip redis-trip rabbitmq-trip
 
-# 2. 启动后端
-./mvnw spring-boot:run
+# 2. 启动核心服务（8081）
+./mvnw -pl services/trip-core-service spring-boot:run
 
-# 3. 启动前端
+# 3. 另一个终端启动网关（8080）
+./mvnw -pl services/trip-gateway spring-boot:run
+
+# 4. 启动前端
 cd frontend
 npm install
 npm run dev
@@ -239,16 +252,42 @@ npm run dev
 | `AI_MODEL` | LLM 模型名 | sensenova-6.7-flash-lite |
 | `JWT_SECRET` | JWT 签名密钥 | 必填（至少 256 位） |
 | `SPRING_PROFILES_ACTIVE` | 激活配置 | local |
+| `NACOS_SERVER_ADDR` | Nacos 注册与配置中心 | localhost:8848 |
+| `SEATA_REGISTRY_GROUP` | Seata 在 Nacos 中的注册分组 | SEATA_GROUP |
+| `SEATA_CONSOLE_USERNAME` | Seata 控制台账号 | seata |
+| `SEATA_CONSOLE_PASSWORD` | Seata 控制台密码 | seata |
+| `SEATA_SECRET_KEY` | Seata 控制台签名密钥，生产必须随机生成 | 仅开发默认值 |
+| `INTERNAL_SERVICE_TOKEN` | OpenFeign 内部接口共享 Token，生产必须随机生成 | 仅开发默认值 |
+| `AI_INITIAL_QUOTA` | 用户首次使用时的 AI 生成额度 | 20 |
+| `CORS_ALLOWED_ORIGINS` | 网关允许的前端来源 | http://localhost:3000 |
 
 ### 配置文件
 
 | 文件 | 说明 | 是否提交 |
 |------|------|----------|
-| `application.yml` | 公共配置 | ✅ 是 |
-| `application-local.yml` | 本地开发配置 | ❌ 否 |
-| `application-prod.yml` | 生产环境配置 | ✅ 是 |
+| `services/*/src/main/resources/application.yml` | 服务公共配置 | ✅ 是 |
+| `services/trip-core-service/src/main/resources/application-local.yml` | 核心服务本地开发配置 | ✅ 是（敏感值使用环境变量） |
+| `services/*/src/main/resources/application-cloud.yml` | Nacos、Sentinel、服务发现配置 | ✅ 是 |
+| `services/trip-core-service/src/main/resources/application-prod.yml` | 核心服务生产数据源配置 | ✅ 是 |
 | `.env` | Docker Compose 环境变量 | ❌ 否 |
 | `.env.example` | 环境变量示例 | ✅ 是 |
+
+### 微服务运行检查
+
+```bash
+# 网关与 Seata 健康状态
+curl http://localhost:8080/actuator/health
+curl http://localhost:7091/health
+
+# 确认 Seata 已注册到 Nacos
+curl "http://localhost:8848/nacos/v1/ns/instance/list?serviceName=seata-server&groupName=SEATA_GROUP"
+
+# 查看工作流主队列和死信队列
+docker compose exec rabbitmq-trip \
+  rabbitmqctl list_queues name messages_ready messages_unacknowledged
+```
+
+本地默认 profile 关闭 Seata 并使用本地用户目录，适合单服务调试。只有 cloud profile 会启用 OpenFeign 远程身份访问、Nacos 发现和 Seata。修改已经执行过的 Flyway 文件会造成 checksum mismatch；已发布结构只能通过新增迁移文件演进，具体规则见 [数据库设计](database.md#flyway-迁移)。
 
 ## 前端开发
 
@@ -258,7 +297,7 @@ npm run dev
 # 开发模式
 npm run dev
 
-# 生产构建（输出到 src/main/resources/static/）
+# 生产构建（输出到 services/trip-core-service/src/main/resources/static/）
 npm run build
 
 # 类型检查
@@ -371,7 +410,7 @@ frontend/src/
 1. **输入验证**: 所有用户输入必须校验
 2. **SQL 注入**: 使用 MyBatis Plus 参数化查询
 3. **XSS 攻击**: 前端使用 DOMPurify 净化 HTML
-4. **JWT 安全**: 设置合理的 token 过期时间
+4. **JWT 安全**: 开发配置的 Access Token 有效期为 7 天，生产环境应在 Nacos/Secret 配置中缩短有效期并轮换高熵签名密钥
 5. **密码安全**: 使用 BCrypt 哈希存储密码
 6. **文件上传**: 限制文件类型和大小
 7. **权限控制**: 每个 API 检查用户权限

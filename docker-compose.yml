@@ -1,4 +1,53 @@
 services:
+  nacos-trip:
+    image: nacos/nacos-server:v2.4.3
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "false"
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_XMN: 128m
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+    volumes:
+      - nacosdata-trip:/home/nacos/data
+
+  seata-trip:
+    profiles: ["microservices"]
+    build:
+      context: ./infra/seata
+      dockerfile: Dockerfile
+    image: tripdesigner/seata-server:2.1.0
+    environment:
+      SEATA_IP: seata-trip
+      SEATA_PORT: 8091
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_MaxDirectMemorySize: 256m
+      NACOS_SERVER_ADDR: nacos-trip:8848
+      NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
+      NACOS_PASSWORD: ${NACOS_PASSWORD:-nacos}
+      SEATA_REGISTRY_GROUP: ${SEATA_REGISTRY_GROUP:-SEATA_GROUP}
+      SEATA_CONSOLE_USERNAME: ${SEATA_CONSOLE_USERNAME:-seata}
+      SEATA_CONSOLE_PASSWORD: ${SEATA_CONSOLE_PASSWORD:-seata}
+      SEATA_SECRET_KEY: ${SEATA_SECRET_KEY:-SeataSecretKey0c382ef121d778043159209298fd40bf3850a017}
+    ports:
+      - "7091:7091"
+      - "8091:8091"
+      - "9898:9898"
+    volumes:
+      - seatadata-trip:/root/logs/seata
+    depends_on:
+      nacos-trip:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:7091/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
   postgres-trip:
     image: pgvector/pgvector:pg16
     environment:
@@ -55,9 +104,94 @@ services:
       timeout: 5s
       retries: 10
 
+  trip-core-service:
+    profiles: ["microservices"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: prod,cloud
+      SERVER_PORT: 8081
+      POSTGRES_HOST: postgres-trip
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis-trip
+      RABBITMQ_HOST: rabbitmq-trip
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      NACOS_SERVER_ADDR: nacos-trip:8848
+      SEATA_REGISTRY_GROUP: ${SEATA_REGISTRY_GROUP:-SEATA_GROUP}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-tripdesigner-local-internal-token-change-in-production}
+      AI_INITIAL_QUOTA: ${AI_INITIAL_QUOTA:-20}
+      JWT_SECRET: ${JWT_SECRET}
+      AI_BASE_URL: ${AI_BASE_URL}
+      AI_API_KEY: ${AI_API_KEY}
+      AI_MODEL: ${AI_MODEL}
+    ports: ["8081:8081"]
+    depends_on:
+      postgres-trip:
+        condition: service_healthy
+      redis-trip:
+        condition: service_healthy
+      rabbitmq-trip:
+        condition: service_healthy
+      nacos-trip:
+        condition: service_started
+      seata-trip:
+        condition: service_healthy
+
+  trip-identity-service:
+    profiles: ["microservices"]
+    build:
+      context: .
+      dockerfile: services/trip-identity-service/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: cloud
+      SERVER_PORT: 8082
+      POSTGRES_HOST: postgres-trip
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis-trip
+      NACOS_SERVER_ADDR: nacos-trip:8848
+      SEATA_REGISTRY_GROUP: ${SEATA_REGISTRY_GROUP:-SEATA_GROUP}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-tripdesigner-local-internal-token-change-in-production}
+      AI_INITIAL_QUOTA: ${AI_INITIAL_QUOTA:-20}
+      JWT_SECRET: ${JWT_SECRET}
+    ports: ["8082:8082"]
+    depends_on:
+      trip-core-service:
+        condition: service_started
+      nacos-trip:
+        condition: service_started
+      seata-trip:
+        condition: service_healthy
+
+  trip-gateway:
+    profiles: ["microservices"]
+    build:
+      context: .
+      dockerfile: services/trip-gateway/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: cloud
+      SERVER_PORT: 8080
+      NACOS_SERVER_ADDR: nacos-trip:8848
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+    ports: ["8080:8080"]
+    depends_on:
+      trip-core-service:
+        condition: service_started
+      trip-identity-service:
+        condition: service_started
+      nacos-trip:
+        condition: service_started
+
 volumes:
+  nacosdata-trip:
   pgdata-trip:
   redisdata-trip:
   rabbitmqdata-trip:
+  seatadata-trip:
   miniodata-trip:
   ollama-data-trip:

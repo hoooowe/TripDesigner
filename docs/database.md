@@ -7,6 +7,31 @@
 3. **JSON 字段**: PostgreSQL 的 JSON/JSONB 类型存储偏好数据、标签数组等
 4. **软删除**: 采用状态控制，不使用物理删除
 
+## 微服务数据所有权
+
+- `trip-identity-service` 是 `users`、`user_ai_quotas`、`ai_quota_reservations` 及 Redis Refresh Token 的业务所有者。
+- `trip-core-service` 是其余现有业务表、`ai_generation_submissions`、`mq_outbox`、`mq_inbox` 的所有者，并且是当前唯一执行 Flyway 的服务。
+- 当前迁移阶段复用同一个 PostgreSQL 实例；新代码不得跨服务直接写入对方拥有的表。
+- core-service 对用户资料的读取已改为 OpenFeign；下一阶段将身份数据迁入独立 schema/数据库，高流量展示场景可再引入用户快照。
+- 跨服务一致性默认使用本地事务、Outbox、幂等消费者和补偿流程，不新增跨库外键；AI 配额预留和工作流提交使用 Seata AT 短事务。
+- 每个参与 Seata AT 的业务数据库都必须有官方结构的 `undo_log`。
+
+## Flyway 迁移
+
+数据库迁移脚本位于 `services/trip-core-service/src/main/resources/db/migration/`，目前由 core-service 单点执行：
+
+| 版本 | 作用 |
+|------|------|
+| V1 | 创建核心业务表与 pgvector 扩展 |
+| V2 | 创建全球旅行知识库相关表与索引 |
+| V3 | 扩展 `users.password_hash` 长度 |
+| V4 | 增加运行中工作流恢复索引 |
+| V5 | 修复历史工作流完成状态 |
+| V6 | 增加 Seata、AI 配额、幂等提交和 MQ Outbox/Inbox 表 |
+| V7 | 为配额预留补充剩余额度快照 |
+
+已经在任何环境执行过的迁移文件不得修改，否则 Flyway 会因 checksum mismatch 拒绝启动。结构变更必须新增更高版本迁移；只有确认数据库结构与本地脚本完全一致时，才可对目标环境执行 `flyway repair`。
+
 ## 表结构
 
 ### users — 用户表
@@ -134,6 +159,26 @@
 | completed_at | TIMESTAMPTZ | 完成时间 |
 | created_at | TIMESTAMPTZ | 创建时间 |
 | updated_at | TIMESTAMPTZ | 更新时间 |
+
+### user_ai_quotas / ai_quota_reservations — AI 配额
+
+`user_ai_quotas` 保存用户剩余生成次数和乐观版本；首次使用时按 `AI_INITIAL_QUOTA` 惰性初始化。`ai_quota_reservations` 以请求 ID 为主键记录一次额度预留，使 OpenFeign 超时重试和全局事务重试不会重复扣减。
+
+### ai_generation_submissions — AI 幂等提交
+
+以 `request_id` 为主键，记录用户、会话、对话和首次提交后的剩余额度。重复的 `X-Idempotency-Key` 直接返回该记录，不创建第二个工作流。
+
+### mq_outbox — 待发布事件
+
+业务事务内写入序列化后的工作流任务。发布器使用 `FOR UPDATE SKIP LOCKED` 支持多实例并发，RabbitMQ Publisher Confirm 成功后转为 `PUBLISHED`；失败事件按退避策略重试，最终转为 `DEAD` 供告警和人工处理。
+
+### mq_inbox — 消费幂等
+
+以消息 ID 为主键记录 `PROCESSING/COMPLETED/FAILED` 状态。RabbitMQ 重复投递时，已完成消息不会再次执行昂贵的 LLM 工作流。消费失败的消息被拒绝并进入死信队列。
+
+### undo_log — Seata AT 回滚日志
+
+由 Seata Resource Manager 管理，业务代码不得直接写入。服务拆分为独立数据库后，各参与 AT 事务的数据库都需要创建此表并独立清理历史回滚记录。
 
 ### experiences — 旅行体验表
 
@@ -539,9 +584,11 @@ users ─── 1:N ─── team_applications
 users ─── 1:N ─── price_monitors
 users ─── 1:N ─── multimodal_uploads
 workflow_sessions ─── 1:N ─── workflow_steps
+```
 
 ## 知识库 ER 图
 
+```
 kb_countries ─── 1:N ─── kb_cities ─── 1:N ─── kb_pois
 kb_countries ─── 1:N ─── kb_travel_guides
 kb_cities ─── 1:N ─── kb_travel_guides

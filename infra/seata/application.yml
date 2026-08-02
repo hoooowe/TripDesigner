@@ -1,0 +1,51 @@
+server:
+  port: 7091
+
+spring:
+  application:
+    name: seata-server
+
+logging:
+  config: classpath:logback-spring.xml
+  file:
+    path: /root/logs/seata
+
+console:
+  user:
+    username: ${SEATA_CONSOLE_USERNAME:seata}
+    password: ${SEATA_CONSOLE_PASSWORD:seata}
+
+seata:
+  config:
+    type: file
+  registry:
+    type: nacos
+    nacos:
+      application: seata-server
+      server-addr: ${NACOS_SERVER_ADDR:nacos-trip:8848}
+      group: ${SEATA_REGISTRY_GROUP:SEATA_GROUP}
+      namespace: ""
+      cluster: default
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+  server:
+    service-port: 8091
+  store:
+    # 开发环境使用 file；生产环境应切换为 db 并部署多副本 TC。
+    mode: file
+  metrics:
+    enabled: true
+    registry-type: compact
+    exporter-list: prometheus
+    exporter-prometheus-port: 9898
+  security:
+    secretKey: ${SEATA_SECRET_KEY:SeataSecretKey0c382ef121d778043159209298fd40bf3850a017}
+    tokenValidityInMilliseconds: 1800000
+    ignore:
+      urls: /,/**/*.css,/**/*.js,/**/*.html,/**/*.map,/**/*.svg,/**/*.png,/**/*.jpeg,/**/*.ico,/api/v1/auth/login,/version.json,/health,/error
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus

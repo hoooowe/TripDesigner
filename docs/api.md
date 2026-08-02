@@ -1,5 +1,13 @@
 # API 文档
 
+## 调用约定
+
+- 客户端统一访问网关 `http://localhost:8080`，不得直接依赖 8081/8082 实例端口。
+- 下表使用服务端原始路径；客户端请求时统一添加 `/api` 前缀。例如表中的 `POST /auth/login` 对应 `POST /api/auth/login`。
+- `/auth/**`、`/user/**` 由 `trip-identity-service` 提供，其余接口当前由 `trip-core-service` 提供。
+- `/internal/**` 仅供服务间调用，网关不对外暴露，且必须携带 `X-Internal-Token`。
+- 除公开接口外，请求使用 `Authorization: Bearer <access-token>`；响应中的 `traceId` 可用于关联网关和下游日志。
+
 ## 认证模块
 
 | 方法 | 路径 | 说明 |
@@ -85,7 +93,7 @@
 |------|------|------|------|
 | POST | `/ai/workflow/generate` | 是 | 同步执行完整工作流，可能长时间阻塞 |
 | POST | `/ai/workflow/generate/async` | 是 | JVM 内异步执行；服务器重启会丢失任务 |
-| POST | `/ai/workflow/generate/mq` | 是 | 投递到 RabbitMQ 异步执行 |
+| POST | `/ai/workflow/generate/mq` | 是 | 可靠异步生成；配额、幂等、Outbox、RabbitMQ |
 | POST | `/ai/workflow/generate/stream` | 是 | 通过 SSE 实时返回 Agent 进度和内容 |
 | GET | `/ai/workflow/active` | 是 | 返回当前用户最近一个 `PENDING/RUNNING` 工作流；没有时 `data` 为 `null` |
 | GET | `/ai/workflow/{sessionId}` | 是 | 查看本人工作流的会话状态和步骤详情 |
@@ -125,6 +133,33 @@
 ```
 
 详情查询和取消操作都会校验工作流归属。工作流正常结束时状态写为 `COMPLETED`，用户取消时写为 `CANCELLED`。
+
+### 可靠异步提交
+
+`POST /ai/workflow/generate/mq` 是推荐的生成方式。请求可携带：
+
+```http
+X-Idempotency-Key: ai-plan-20260801-001
+```
+
+Key 允许 1–64 个字母、数字及 `.`、`_`、`:`、`-`。同一次用户操作的超时重试必须复用同一个 Key；相同 Key 会返回首次创建的工作流，不会重复扣减 AI 配额或重复投递消息。未提供时服务端生成 UUID，但客户端将无法跨请求主动去重。
+
+成功响应的 `data` 示例：
+
+```json
+{
+  "requestId": "ai-plan-20260801-001",
+  "sessionId": 101,
+  "conversationId": 202,
+  "status": "RUNNING",
+  "duplicate": false,
+  "quotaRemaining": 19,
+  "progressUrl": "/ai/workflow/101",
+  "websocketUrl": "/ws/workflow/101"
+}
+```
+
+`duplicate=true` 表示这是幂等重放。额度不足返回业务码 `5002`；identity-service 或 Seata 不可用时返回服务不可用/调用失败，不会创建一个缺少配额预留的工作流。
 
 ## 体验分享
 

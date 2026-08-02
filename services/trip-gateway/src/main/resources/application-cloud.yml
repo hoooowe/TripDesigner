@@ -1,0 +1,40 @@
+spring:
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yml?group=${NACOS_CONFIG_GROUP:TRIP_DESIGNER}&refreshEnabled=true
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        enabled: true
+        namespace: ${NACOS_NAMESPACE:}
+        group: ${NACOS_DISCOVERY_GROUP:TRIP_DESIGNER}
+      config:
+        enabled: true
+        namespace: ${NACOS_NAMESPACE:}
+        group: ${NACOS_CONFIG_GROUP:TRIP_DESIGNER}
+        file-extension: yml
+    sentinel:
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:localhost:8858}
+      eager: true
+    gateway:
+      routes:
+        - id: identity-api
+          uri: lb://trip-identity-service
+          predicates:
+            - Path=/api/auth/**,/api/user/**
+          filters:
+            - StripPrefix=1
+        - id: core-api
+          uri: lb://trip-core-service
+          predicates:
+            - Path=/api/**
+          filters:
+            - StripPrefix=1
+        - id: core-web
+          uri: lb://trip-core-service
+          predicates:
+            - Path=/**

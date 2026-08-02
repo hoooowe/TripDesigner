@@ -1,0 +1,76 @@
+spring:
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yml?group=${NACOS_CONFIG_GROUP:TRIP_DESIGNER}&refreshEnabled=true
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+      discovery:
+        enabled: true
+        namespace: ${NACOS_NAMESPACE:}
+        group: ${NACOS_DISCOVERY_GROUP:TRIP_DESIGNER}
+      config:
+        enabled: true
+        namespace: ${NACOS_NAMESPACE:}
+        group: ${NACOS_CONFIG_GROUP:TRIP_DESIGNER}
+        file-extension: yml
+    sentinel:
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:localhost:8858}
+      eager: true
+    alibaba:
+      seata:
+        tx-service-group: trip_tx_group
+    openfeign:
+      client:
+        config:
+          trip-identity-service:
+            connect-timeout: 2000
+            read-timeout: 5000
+      compression:
+        request:
+          enabled: true
+        response:
+          enabled: true
+
+feign:
+  sentinel:
+    enabled: true
+
+seata:
+  enabled: true
+  application-id: ${spring.application.name}
+  tx-service-group: trip_tx_group
+  enable-auto-data-source-proxy: true
+  data-source-proxy-mode: AT
+  registry:
+    type: nacos
+    nacos:
+      application: seata-server
+      server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      group: ${SEATA_REGISTRY_GROUP:SEATA_GROUP}
+      cluster: default
+      username: ${NACOS_USERNAME:nacos}
+      password: ${NACOS_PASSWORD:nacos}
+  config:
+    type: file
+  service:
+    vgroup-mapping:
+      trip_tx_group: default
+
+# 身份接口在微服务模式下仅由 trip-identity-service 暴露。
+trip:
+  api:
+    identity:
+      enabled: false
+  clients:
+    identity:
+      remote: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
