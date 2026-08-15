@@ -79,10 +79,13 @@ mybatis-plus:
       logic-not-delete-value: 0
 
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       show-details: when-authorized
@@ -94,12 +97,12 @@ jwt:
   # 安全：secret 必须通过环境变量 JWT_SECRET 注入；本地开发请在 application-local.yml 或 .env 中配置
   # 生成方式：openssl rand -base64 48
   secret: ${JWT_SECRET:}
-  access-ttl-minutes: 10080
-  refresh-ttl-days: 7
+  access-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:30}
+  refresh-ttl-days: ${JWT_REFRESH_TTL_DAYS:7}
 
 app:
   auth:
-    permit-paths: /auth/**,/internal/**,/ai/smoke,/ai/tool-smoke,/actuator/health,/actuator/info,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html,/ws/**,/error,/xiaohongshu/**,/rag/**,/shared/**,/knowledge/**
+    permit-paths: /auth/**,/internal/**,/ai/smoke,/ai/tool-smoke,/actuator/health,/actuator/info,/actuator/prometheus,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html,/ws/**,/error,/xiaohongshu/**,/rag/**,/shared/**,/knowledge/**
 
 seata:
   # local/单体模式不依赖 TC；cloud profile 才启用全局事务。
@@ -118,6 +121,8 @@ trip:
   ai:
     quota:
       initial: ${AI_INITIAL_QUOTA:20}
+  scheduling:
+    enabled: ${SCHEDULING_ENABLED:true}
   messaging:
     outbox:
       enabled: true
@@ -126,6 +131,10 @@ trip:
       max-attempts: 8
     inbox:
       max-attempts: 3
+  price:
+    # local 默认允许模拟报价；生产环境必须关闭并接入 PriceQuoteProvider 实现。
+    simulation-enabled: ${PRICE_SIMULATION_ENABLED:true}
+    monitor-batch-size: ${PRICE_MONITOR_BATCH_SIZE:200}
 
 springdoc:
   api-docs:

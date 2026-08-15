@@ -1,15 +1,17 @@
 package com.tripdesigner.price.config;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * 价格监测模块配置。
+ * 后台调度配置。
  *
- * 显式启用 @EnableScheduling 以支持 PriceMonitorScheduler 的定时任务。
- * （主启动类 TripDesignerApplication 已全局启用，此处为模块自包含配置。）
+ * 默认启用所有 {@code @Scheduled} 任务；测试或只读实例可以通过
+ * {@code trip.scheduling.enabled=false} 关闭后台调度，避免多个实例重复扫描。
  */
 @Configuration
 @EnableScheduling
+@ConditionalOnProperty(prefix = "trip.scheduling", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class PriceMonitorConfig {
 }

@@ -4,6 +4,7 @@ import lombok.Value;
 
 import java.math.BigDecimal;
 import java.time.LocalTime;
+import java.time.LocalDate;
 
 @Value
 public class TrainTicketInfo {
@@ -18,6 +19,7 @@ public class TrainTicketInfo {
     LocalTime arrivalTime;
     Integer durationMinutes;
     String trainType;
+    LocalDate serviceDate;
 
     public static TrainTicketInfo create(
             String departure,
@@ -39,7 +41,8 @@ public class TrainTicketInfo {
                 departureTime,
                 arrivalTime,
                 durationMinutes,
-                trainType
+                trainType,
+                null
         );
     }
 
@@ -54,7 +57,8 @@ public class TrainTicketInfo {
                 this.departureTime,
                 this.arrivalTime,
                 this.durationMinutes,
-                this.trainType
+                this.trainType,
+                this.serviceDate
         );
     }
 

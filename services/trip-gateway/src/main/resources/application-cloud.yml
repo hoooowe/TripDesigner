@@ -20,6 +20,17 @@ spring:
       transport:
         dashboard: ${SENTINEL_DASHBOARD:localhost:8858}
       eager: true
+      datasource:
+        gateway-flow-rules:
+          nacos:
+            server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+            username: ${NACOS_USERNAME:nacos}
+            password: ${NACOS_PASSWORD:nacos}
+            namespace: ${NACOS_NAMESPACE:}
+            group-id: ${NACOS_CONFIG_GROUP:TRIP_DESIGNER}
+            data-id: trip-gateway-flow-rules.json
+            data-type: json
+            rule-type: gw-flow
     gateway:
       routes:
         - id: identity-api

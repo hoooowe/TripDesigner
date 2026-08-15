@@ -85,6 +85,9 @@
                         <!-- Nacos 默认写入用户目录；测试日志应留在各模块 target 内。 -->
                         <systemPropertyVariables>
                             <JM.LOG.PATH>${project.build.directory}/nacos-logs</JM.LOG.PATH>
+                            <trip.scheduling.enabled>false</trip.scheduling.enabled>
+                            <spring.rabbitmq.listener.simple.auto-startup>false</spring.rabbitmq.listener.simple.auto-startup>
+                            <spring.rabbitmq.listener.direct.auto-startup>false</spring.rabbitmq.listener.direct.auto-startup>
                         </systemPropertyVariables>
                     </configuration>
                 </plugin>

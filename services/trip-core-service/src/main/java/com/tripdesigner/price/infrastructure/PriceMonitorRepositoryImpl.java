@@ -73,6 +73,20 @@ public class PriceMonitorRepositoryImpl implements PriceMonitorRepository {
     }
 
     @Override
+    public List<PriceMonitor> findActiveBatchAfterId(Long afterId, int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 1000));
+        return mapper.selectList(
+                        Wrappers.<PriceMonitorPO>lambdaQuery()
+                                .eq(PriceMonitorPO::getStatus, MonitorStatus.ACTIVE.name())
+                                .gt(PriceMonitorPO::getId, afterId == null ? 0L : afterId)
+                                .orderByAsc(PriceMonitorPO::getId)
+                                .last("LIMIT " + safeLimit))
+                .stream()
+                .map(this::fromPO)
+                .toList();
+    }
+
+    @Override
     public List<PriceMonitor> findByTripId(Long tripId) {
         return mapper.selectList(
                         Wrappers.<PriceMonitorPO>lambdaQuery()
@@ -95,8 +109,8 @@ public class PriceMonitorRepositoryImpl implements PriceMonitorRepository {
         po.setDestination(m.getDestination());
         po.setDeparture(m.getDeparture());
         po.setTicketClass(m.getTicketClass() != null ? m.getTicketClass().name() : null);
-        po.setDepartureTime(m.getDepartureTime());
-        po.setArrivalTime(m.getArrivalTime());
+        po.setTravelStartDate(m.getTravelStartDate());
+        po.setTravelEndDate(m.getTravelEndDate());
         po.setMonitorType(m.getMonitorType() != null ? m.getMonitorType().name() : null);
         po.setTargetPrice(m.getTargetPrice());
         po.setCurrentPrice(m.getCurrentPrice());
@@ -119,8 +133,8 @@ public class PriceMonitorRepositoryImpl implements PriceMonitorRepository {
                 .destination(po.getDestination())
                 .departure(po.getDeparture())
                 .ticketClass(parseTicketClass(po.getTicketClass()))
-                .departureTime(po.getDepartureTime())
-                .arrivalTime(po.getArrivalTime())
+                .travelStartDate(po.getTravelStartDate())
+                .travelEndDate(po.getTravelEndDate())
                 .monitorType(parseMonitorType(po.getMonitorType()))
                 .targetPrice(po.getTargetPrice())
                 .currentPrice(po.getCurrentPrice())

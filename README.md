@@ -33,7 +33,7 @@ Trip Designer 是一款 AI 驱动的旅行规划工具，核心能力包括：
 | 🧠 **偏好记忆**      | AI 自动学习用户偏好，用于后续个性化推荐                                                     |
 | 🏘️ **旅行社区**     | 帖子发布与评论系统，支持点赞/收藏                                                         |
 | 👥 **旅行组队**      | 队伍创建与申请流程，目的地匹配推荐                                                         |
-| 💰 **智能价格监测**    | 监测航班/酒店/火车价格变化，展示目标价触发状态和最近检查时间                                         |
+| 💰 **智能价格监测**    | 按路线和日期范围监测候选车次/航班及酒店价格，通过 Provider SPI 聚合报价并追踪最低价和目标价状态                    |
 | 💬 **AI 旅行顾问**   | 基于 RAG 的旅行顾问对话，支持流式输出                                                     |
 | 🎨 **多模态行程生成**   | 图片上传识别目的地，AI 自动生成相关行程                                                     |
 | 🌍 **全球旅行知识库**   | RAG 语义检索 + 知识图谱，支持 OSM/Wikivoyage/Wikipedia/OpenTripMap 多数据源自动采集与更新             |
@@ -61,6 +61,7 @@ Trip Designer 是一款 AI 驱动的旅行规划工具，核心能力包括：
 | PostgreSQL      | 16     | 主数据库（JSONB + pgvector） |
 | Redis           | 7.x    | 缓存、令牌存储、限流             |
 | Flyway          | 10.x   | 数据库迁移                  |
+| Prometheus / Grafana | 2.54 / 11.2 | JVM、服务与业务指标监控 |
 | JJWT            | 0.12.6 | JWT 令牌                 |
 | Lombok          | 1.18+  | 简化代码                   |
 
@@ -186,6 +187,9 @@ cp .env.example .env
 # 3. 构建并启动 Nacos、网关、身份服务、核心服务及中间件
 docker compose --profile microservices up -d --build
 
+# 可选：同时启动 Prometheus :9090 与 Grafana :3001
+docker compose --profile microservices --profile observability up -d --build
+
 # 4. 启动前端
 cd frontend
 npm install
@@ -221,5 +225,6 @@ local 模式下身份路由暂时回落到 core-service，因此无需同时启�
 | 微服务架构 | [docs/microservices-architecture.md](docs/microservices-architecture.md) | 服务边界、流量、配置、数据与迁移策略 |
 | 架构图 | [docs/架构图.png](docs/架构图.png) / [可编辑源文件](docs/架构图.drawio) | 当前微服务运行时拓扑与组件关系 |
 | 后续体验优化 | [docs/user-experience-review.md](docs/user-experience-review.md) | 仅保留尚未完成的用户体验优化项与验收标准 |
+| 后端面试业务深挖 | [inter/backend-business-deep-dive.md](inter/backend-business-deep-dive.md) | 业务矛盾、可靠消息、Agent 并发、价格 Provider、故障矩阵与面试讲解 |
 
 ***

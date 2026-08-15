@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -149,23 +150,21 @@ public class WorkflowEngine {
      */
     public void setGeneratedTripId(Long tripId) {
         currentTripId.set(tripId);
-        // 同步写入当前 context（如果存在），作为超时线程场景下的兜底
-        if (currentContext != null) {
-            currentContext.setTripId(tripId);
+        AgentContext context = AgentContextHolder.get();
+        if (context != null) {
+            context.setTripId(tripId);
         }
     }
 
-    /** 当前正在执行的 AgentContext（用于 TripPlanningTools 回调时同步 tripId） */
-    private volatile AgentContext currentContext;
-
     /**
      * 获取当前正在执行的 AgentContext。
-     * 供 TripPlanningTools 在 LLM 工具调用时获取用户信息（跨线程场景）。
+     * 供 TripPlanningTools 在 LLM 工具调用线程中获取当前用户信息。
+     * 上下文只在线程内可见，禁止使用单例实例字段保存请求状态。
      *
      * @return 当前 AgentContext，或 null 如果没有正在执行的工作流
      */
     public AgentContext getCurrentContext() {
-        AgentContext ctx = currentContext;
+        AgentContext ctx = AgentContextHolder.get();
         if (ctx == null) {
             log.warn("[WorkflowEngine] getCurrentContext() returned null - no active workflow context");
         }
@@ -251,8 +250,7 @@ public class WorkflowEngine {
 
             AgentContext context = buildContext(userId, userEmail, userRequest, convId, startDate, endDate,
                     destinations, budget, travelStyles, interests, travelCount, travelType);
-            // 设置当前 context，供 TripPlanningTools 回调时同步 tripId
-            this.currentContext = context;
+            AgentContextHolder.set(context);
             // 清空 ThreadLocal，避免上一轮残留
             currentTripId.remove();
 
@@ -289,9 +287,9 @@ public class WorkflowEngine {
             throw new BizException(ResultCode.AI_GENERATION_FAILED, e.getMessage(), e);
         } finally {
             cancelFlags.remove(sessionId);
-            // 清理 ThreadLocal 和 context 引用，避免内存泄漏
+            // 清理线程上下文，避免线程复用时泄漏到下一次工作流
             currentTripId.remove();
-            this.currentContext = null;
+            AgentContextHolder.clear();
         }
     }
 
@@ -311,7 +309,7 @@ public class WorkflowEngine {
 
             AgentContext context = buildContext(userId, userEmail, userRequest, convId, startDate, endDate,
                     destinations, budget, travelStyles, interests, travelCount, travelType);
-            this.currentContext = context;
+            AgentContextHolder.set(context);
             currentTripId.remove();
 
             contentCallback.accept(SseMessage.start(sessionId));
@@ -353,7 +351,7 @@ public class WorkflowEngine {
         } finally {
             cancelFlags.remove(sessionId);
             currentTripId.remove();
-            this.currentContext = null;
+            AgentContextHolder.clear();
         }
     }
 
@@ -893,16 +891,18 @@ public class WorkflowEngine {
      */
     private String executeWithTimeout(AbstractAgent agent, AgentContext context, long timeoutSeconds) throws Exception {
         if (timeoutSeconds <= 0) {
-            return agent.execute(context);
+            return withAgentContext(context, () -> agent.execute(context));
         }
 
         Future<String> future = timeoutExecutor.submit(() -> {
             UserContextHolder.set(new com.tripdesigner.common.security.UserContext(
                     context.getUserId(), context.getUserEmail()));
+            AgentContextHolder.set(context);
             try {
                 return agent.execute(context);
             } finally {
                 UserContextHolder.clear();
+                AgentContextHolder.clear();
                 currentTripId.remove();
             }
         });
@@ -1178,7 +1178,7 @@ public class WorkflowEngine {
     private String streamExecuteWithTimeout(AbstractAgent agent, AgentContext context, long timeoutSeconds,
                                            Consumer<String> contentCallback) throws Exception {
         if (timeoutSeconds <= 0) {
-            return agent.streamExecute(context, contentCallback);
+            return withAgentContext(context, () -> agent.streamExecute(context, contentCallback));
         }
 
         Future<String> future = timeoutExecutor.submit(() -> {
@@ -1205,6 +1205,24 @@ public class WorkflowEngine {
                 throw ex;
             }
             throw e;
+        }
+    }
+
+    /**
+     * 在当前线程临时绑定工作流上下文，并在执行完成后恢复原上下文。
+     * 兼容单元测试、禁用超时以及 CompletableFuture 并行执行场景。
+     */
+    private <T> T withAgentContext(AgentContext context, Callable<T> action) throws Exception {
+        AgentContext previous = AgentContextHolder.get();
+        AgentContextHolder.set(context);
+        try {
+            return action.call();
+        } finally {
+            if (previous == null) {
+                AgentContextHolder.clear();
+            } else {
+                AgentContextHolder.set(previous);
+            }
         }
     }
 

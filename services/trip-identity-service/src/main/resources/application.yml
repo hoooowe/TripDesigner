@@ -45,12 +45,12 @@ mybatis-plus:
 
 jwt:
   secret: ${JWT_SECRET:tripdesigner_jwt_secret_for_local_dev_only_not_for_production}
-  access-ttl-minutes: 10080
-  refresh-ttl-days: 7
+  access-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:30}
+  refresh-ttl-days: ${JWT_REFRESH_TTL_DAYS:7}
 
 app:
   auth:
-    permit-paths: /auth/**,/internal/**,/actuator/health,/actuator/info,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html,/error
+    permit-paths: /auth/**,/internal/**,/actuator/health,/actuator/info,/actuator/prometheus,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html,/error
 
 trip:
   api:
@@ -63,10 +63,13 @@ trip:
       initial: ${AI_INITIAL_QUOTA:20}
 
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       show-details: when-authorized

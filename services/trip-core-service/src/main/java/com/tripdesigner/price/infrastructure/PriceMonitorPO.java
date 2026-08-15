@@ -11,7 +11,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalTime;
+import java.time.LocalDate;
 
 /**
  * 价格监测数据库持久化对象。
@@ -29,8 +29,8 @@ public class PriceMonitorPO {
     private String destination;
     private String departure;
     private String ticketClass;
-    private LocalTime departureTime;
-    private LocalTime arrivalTime;
+    private LocalDate travelStartDate;
+    private LocalDate travelEndDate;
     private String monitorType;
     private BigDecimal targetPrice;
     private BigDecimal currentPrice;

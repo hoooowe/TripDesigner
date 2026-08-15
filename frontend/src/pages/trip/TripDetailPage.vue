@@ -344,7 +344,15 @@ watch(() => tripId.value, async (newId) => {
       <span class="service-label">继续安排</span>
       <el-button
         :icon="TrendCharts"
-        @click="$router.push({ path: '/price-monitors', query: { tripId, destination: trip.currentTrip.destinationName } })"
+        @click="$router.push({
+          path: '/price-monitors',
+          query: {
+            tripId,
+            destination: trip.currentTrip.destinationName,
+            startDate: trip.currentTrip.startDate,
+            endDate: trip.currentTrip.endDate,
+          },
+        })"
       >
         设置价格提醒
       </el-button>

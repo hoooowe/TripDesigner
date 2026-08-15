@@ -5,15 +5,15 @@ import lombok.Getter;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalTime;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 价格监测领域实体 —— 核心聚合根。
  *
- * 代表用户对某一目的地特定类型（机票/酒店/火车票）的价格监测任务。
- * 当价格降至目标价格以下时，触发通知。
+ * 代表用户对某一路线和出行日期范围内全部车次/航班（或目的地酒店）的价格监测任务。
+ * 每次检查保存候选项中的最低价，当最低价降至目标价格以下时触发通知。
  *
  * 使用不可变对象模式：
  * - 所有字段通过 @Getter 只读
@@ -42,11 +42,11 @@ public class PriceMonitor {
     /** 座位等级（用于机票/火车票，如二等座、经济舱等） */
     private TicketClass ticketClass;
 
-    /** 发车/出发时间（用于机票/火车票） */
-    private LocalTime departureTime;
+    /** 出行日期范围起点 */
+    private LocalDate travelStartDate;
 
-    /** 到达时间（用于机票/火车票） */
-    private LocalTime arrivalTime;
+    /** 出行日期范围终点 */
+    private LocalDate travelEndDate;
 
     /** 监测类型 */
     private MonitorType monitorType;
@@ -91,7 +91,7 @@ public class PriceMonitor {
      */
     public static PriceMonitor create(Long userId, Long tripId, String destination, String departure,
                                       MonitorType monitorType, TicketClass ticketClass,
-                                      LocalTime departureTime, LocalTime arrivalTime,
+                                      LocalDate travelStartDate, LocalDate travelEndDate,
                                       BigDecimal targetPrice) {
         return PriceMonitor.builder()
                 .userId(userId)
@@ -99,8 +99,8 @@ public class PriceMonitor {
                 .destination(destination)
                 .departure(departure)
                 .ticketClass(ticketClass)
-                .departureTime(departureTime)
-                .arrivalTime(arrivalTime)
+                .travelStartDate(travelStartDate)
+                .travelEndDate(travelEndDate)
                 .monitorType(monitorType)
                 .targetPrice(targetPrice)
                 .priceHistory(new ArrayList<>())
@@ -125,7 +125,7 @@ public class PriceMonitor {
                 ? newCurrent : this.lowestPrice;
         return PriceMonitor.builder()
                 .id(id).userId(userId).tripId(tripId).destination(destination).departure(departure)
-                .ticketClass(ticketClass).departureTime(departureTime).arrivalTime(arrivalTime)
+                .ticketClass(ticketClass).travelStartDate(travelStartDate).travelEndDate(travelEndDate)
                 .monitorType(monitorType).targetPrice(targetPrice)
                 .currentPrice(newCurrent).lowestPrice(newLowest)
                 .priceHistory(newHistory)
@@ -158,7 +158,7 @@ public class PriceMonitor {
     public PriceMonitor withStatus(MonitorStatus newStatus) {
         return PriceMonitor.builder()
                 .id(id).userId(userId).tripId(tripId).destination(destination).departure(departure)
-                .ticketClass(ticketClass).departureTime(departureTime).arrivalTime(arrivalTime)
+                .ticketClass(ticketClass).travelStartDate(travelStartDate).travelEndDate(travelEndDate)
                 .monitorType(monitorType).targetPrice(targetPrice)
                 .currentPrice(currentPrice).lowestPrice(lowestPrice)
                 .priceHistory(priceHistory)

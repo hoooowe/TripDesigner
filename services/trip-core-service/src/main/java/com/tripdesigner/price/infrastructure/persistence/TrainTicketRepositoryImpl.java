@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.time.LocalDate;
 import java.util.stream.Collectors;
 
 @Repository
@@ -29,6 +30,18 @@ public class TrainTicketRepositoryImpl implements TrainTicketRepository {
                 .stream()
                 .map(this::toDomain)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<TrainTicketInfo> findByRouteAndDateRange(
+            String departure, String destination, TicketClass ticketClass,
+            LocalDate startDate, LocalDate endDate) {
+        return mapper.selectByRouteAndDateRange(
+                        departure, destination, ticketClass != null ? ticketClass.name() : null,
+                        startDate, endDate)
+                .stream()
+                .map(this::toDomain)
+                .toList();
     }
 
     @Override
@@ -72,7 +85,8 @@ public class TrainTicketRepositoryImpl implements TrainTicketRepository {
                 po.getDepartureTime(),
                 po.getArrivalTime(),
                 po.getDurationMinutes(),
-                po.getTrainType()
+                po.getTrainType(),
+                po.getServiceDate()
         );
     }
 
@@ -88,6 +102,7 @@ public class TrainTicketRepositoryImpl implements TrainTicketRepository {
         po.setArrivalTime(info.getArrivalTime());
         po.setDurationMinutes(info.getDurationMinutes());
         po.setTrainType(info.getTrainType());
+        po.setServiceDate(info.getServiceDate());
         return po;
     }
 }

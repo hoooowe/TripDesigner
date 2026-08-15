@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { priceMonitorApi, type TrainTicketInfo } from '@/api/priceMonitor'
+import { priceMonitorApi } from '@/api/priceMonitor'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { PriceMonitorVO, CreateMonitorRequest, PricePoint } from '@/types/api'
-import { Plus, Delete, Close, TrendCharts, Position, Search, Bell } from '@element-plus/icons-vue'
+import { Plus, Delete, Close, TrendCharts, Position, Bell } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import AsyncState from '@/components/common/AsyncState.vue'
 
@@ -15,17 +15,16 @@ const loadError = ref('')
 
 const showDialog = ref(false)
 const submitting = ref(false)
-const searchingTrains = ref(false)
-const availableTrains = ref<TrainTicketInfo[]>([])
-const showTrainSelector = ref(false)
-const selectedTrainId = ref<number | null>(null)
+const defaultTravelWindow = (): [string, string] => [
+  dayjs().format('YYYY-MM-DD'),
+  dayjs().add(30, 'day').format('YYYY-MM-DD'),
+]
+const travelDateRange = ref<[string, string]>(defaultTravelWindow())
 
 const form = ref<CreateMonitorRequest>({
   destination: '',
   departure: '',
   ticketClass: '',
-  departureTime: '',
-  arrivalTime: '',
   monitorType: 'FLIGHT',
   targetPrice: undefined,
 })
@@ -55,10 +54,9 @@ const ticketClassOptions: Record<string, Array<{ label: string; value: string }>
 }
 
 watch(() => form.value.monitorType, (newType) => {
-  if (newType !== 'TRAIN') {
-    showTrainSelector.value = false
-    availableTrains.value = []
-    selectedTrainId.value = null
+  if (newType === 'HOTEL') {
+    form.value.departure = ''
+    form.value.ticketClass = ''
   }
 })
 
@@ -68,6 +66,23 @@ onMounted(async () => {
     openCreate()
     form.value.tripId = Number(route.query.tripId) || undefined
     form.value.destination = String(route.query.destination || '')
+    if (route.query.startDate && route.query.endDate) {
+      const queryStartDate = dayjs(String(route.query.startDate))
+      const queryEndDate = dayjs(String(route.query.endDate))
+      const today = dayjs().startOf('day')
+      if (
+        queryStartDate.isValid()
+        && queryEndDate.isValid()
+        && !queryEndDate.isBefore(today, 'day')
+      ) {
+        travelDateRange.value = [
+          queryStartDate.isBefore(today, 'day')
+            ? today.format('YYYY-MM-DD')
+            : queryStartDate.format('YYYY-MM-DD'),
+          queryEndDate.format('YYYY-MM-DD'),
+        ]
+      }
+    }
   }
 })
 
@@ -89,57 +104,38 @@ function openCreate() {
     destination: '',
     departure: '',
     ticketClass: '',
-    departureTime: '',
-    arrivalTime: '',
     monitorType: 'FLIGHT',
     targetPrice: undefined,
   }
-  availableTrains.value = []
-  showTrainSelector.value = false
-  selectedTrainId.value = null
+  travelDateRange.value = defaultTravelWindow()
   showDialog.value = true
-}
-
-async function searchTrains() {
-  if (!form.value.departure?.trim() || !form.value.destination?.trim()) {
-    ElMessage.warning('请先输入出发地和目的地')
-    return
-  }
-  searchingTrains.value = true
-  try {
-    const res = await priceMonitorApi.listTrains({
-      departure: form.value.departure.trim(),
-      destination: form.value.destination.trim(),
-      ticketClass: form.value.ticketClass?.trim() || undefined,
-    })
-    availableTrains.value = res.data
-    showTrainSelector.value = true
-  } finally {
-    searchingTrains.value = false
-  }
-}
-
-function selectTrain(train: TrainTicketInfo) {
-  selectedTrainId.value = train.id
-  form.value.ticketClass = train.ticketClass
-  form.value.departureTime = train.departureTime
-  form.value.arrivalTime = train.arrivalTime
-  if (form.value.targetPrice === undefined) {
-    form.value.targetPrice = train.price
-  }
-  showTrainSelector.value = false
-}
-
-function clearTrainSelection() {
-  selectedTrainId.value = null
-  form.value.ticketClass = ''
-  form.value.departureTime = ''
-  form.value.arrivalTime = ''
 }
 
 async function submit() {
   if (!form.value.destination?.trim()) {
     ElMessage.warning('请输入目的地')
+    return
+  }
+  if (form.value.monitorType !== 'HOTEL' && !form.value.departure?.trim()) {
+    ElMessage.warning('请输入出发地')
+    return
+  }
+  if (!travelDateRange.value?.[0] || !travelDateRange.value?.[1]) {
+    ElMessage.warning('请选择监测日期范围')
+    return
+  }
+  const travelStartDate = dayjs(travelDateRange.value[0]).startOf('day')
+  const travelEndDate = dayjs(travelDateRange.value[1]).startOf('day')
+  if (!travelStartDate.isValid() || !travelEndDate.isValid() || travelEndDate.isBefore(travelStartDate)) {
+    ElMessage.warning('监测日期范围无效')
+    return
+  }
+  if (travelStartDate.isBefore(dayjs().startOf('day'))) {
+    ElMessage.warning('监测开始日期不能早于今天')
+    return
+  }
+  if (travelEndDate.diff(travelStartDate, 'day') > 90) {
+    ElMessage.warning('监测日期范围不能超过 90 天')
     return
   }
   submitting.value = true
@@ -148,8 +144,8 @@ async function submit() {
       destination: form.value.destination.trim(),
       departure: form.value.departure?.trim() || undefined,
       ticketClass: form.value.ticketClass?.trim() || undefined,
-      departureTime: form.value.departureTime || undefined,
-      arrivalTime: form.value.arrivalTime || undefined,
+      travelStartDate: travelDateRange.value[0],
+      travelEndDate: travelDateRange.value[1],
       monitorType: form.value.monitorType,
       targetPrice: form.value.targetPrice,
       tripId: form.value.tripId,
@@ -244,11 +240,6 @@ function getTicketClassLabel(ticketClass: string | null) {
   return map[ticketClass] || ticketClass
 }
 
-function formatTime(timeStr: string | null | undefined) {
-  if (!timeStr) return ''
-  return timeStr.substring(0, 5)
-}
-
 function getStatusLabel(status: string) {
   const map: Record<string, string> = {
     ACTIVE: '监测中',
@@ -286,6 +277,10 @@ function formatPrice(price: number | null | undefined) {
 
 function formatDate(date: string) {
   return dayjs(date).format('YYYY-MM-DD HH:mm')
+}
+
+function disablePastDates(date: Date) {
+  return dayjs(date).isBefore(dayjs(), 'day')
 }
 
 function buildSparkline(history: PricePoint[]) {
@@ -339,7 +334,7 @@ function priceTrend(history: PricePoint[]) {
       <div class="header-content">
         <div class="header-text">
           <h1 class="page-title">价格监测</h1>
-          <p class="page-subtitle">实时追踪机票、酒店、火车票价格变化</p>
+          <p class="page-subtitle">按路线和日期范围追踪全部车次、航班及酒店的最低价格</p>
         </div>
         <el-button type="primary" :icon="Plus" class="create-btn" @click="openCreate">
           创建监测
@@ -393,8 +388,8 @@ function priceTrend(history: PricePoint[]) {
               <el-tag v-if="monitor.ticketClass" type="info" effect="light" size="small" class="type-tag">
                 {{ getTicketClassLabel(monitor.ticketClass) }}
               </el-tag>
-              <span v-if="monitor.departureTime" class="time-display">
-                {{ formatTime(monitor.departureTime) }} → {{ formatTime(monitor.arrivalTime) }}
+              <span class="date-range-display">
+                {{ monitor.travelStartDate }} → {{ monitor.travelEndDate }}
               </span>
             </div>
             <el-tag
@@ -409,7 +404,7 @@ function priceTrend(history: PricePoint[]) {
 
           <div class="price-row">
             <div class="price-cell">
-              <div class="price-label">当前价格</div>
+              <div class="price-label">当前最低价</div>
               <div class="price-value primary">{{ formatPrice(monitor.currentPrice) }}</div>
             </div>
             <div class="price-cell">
@@ -454,7 +449,7 @@ function priceTrend(history: PricePoint[]) {
               <span>
                 {{ monitor.notificationSent
                   ? '已达到目标价，请及时核验供应商实时价格'
-                  : `系统每小时检查一次 · 最近检查 ${formatDate(monitor.updatedAt || monitor.createdAt)}` }}
+                  : `系统每小时检查范围内全部候选价格 · 最近检查 ${formatDate(monitor.updatedAt || monitor.createdAt)}` }}
               </span>
             </div>
           </div>
@@ -537,79 +532,6 @@ function priceTrend(history: PricePoint[]) {
 
     <el-dialog v-model="showDialog" title="创建价格监测" width="500px" class="create-dialog">
       <el-form :model="form" label-width="90px" class="create-form">
-        <el-form-item label="目的地" required>
-          <el-input
-            v-model="form.destination"
-            placeholder="例如：东京"
-            maxlength="50"
-            show-word-limit
-            class="form-input"
-          />
-        </el-form-item>
-        <el-form-item label="出发地">
-          <el-input
-            v-model="form.departure"
-            placeholder="例如：北京（机票/火车必填）"
-            maxlength="50"
-            show-word-limit
-            class="form-input"
-          />
-        </el-form-item>
-        <el-form-item label="座位等级">
-          <div style="display: flex; gap: 8px;">
-            <el-select
-              v-model="form.ticketClass"
-              style="flex: 1;"
-              placeholder="选择座位等级（可选）"
-              clearable
-              class="form-select"
-            >
-              <el-option
-                v-for="opt in ticketClassOptions[form.monitorType || 'FLIGHT']"
-                :key="opt.value"
-                :label="opt.label"
-                :value="opt.value"
-              />
-            </el-select>
-            <el-button
-              v-if="form.monitorType === 'TRAIN'"
-              type="primary"
-              :icon="Search"
-              :loading="searchingTrains"
-              class="search-train-btn"
-              @click="searchTrains"
-            >
-              搜索车次
-            </el-button>
-          </div>
-        </el-form-item>
-        <el-form-item v-if="selectedTrainId" label="已选车次">
-          <div class="selected-train">
-            <span>{{ formatTime(form.departureTime) }} - {{ formatTime(form.arrivalTime) }}</span>
-            <span class="train-price">¥{{ form.targetPrice?.toLocaleString() }}</span>
-            <el-button link type="danger" size="small" @click="clearTrainSelection">清除</el-button>
-          </div>
-        </el-form-item>
-        <el-form-item label="发车时间">
-          <el-time-picker
-            v-model="form.departureTime"
-            style="width: 100%;"
-            placeholder="选择发车/出发时间"
-            format="HH:mm"
-            value-format="HH:mm:ss"
-            class="form-picker"
-          />
-        </el-form-item>
-        <el-form-item label="到达时间">
-          <el-time-picker
-            v-model="form.arrivalTime"
-            style="width: 100%;"
-            placeholder="选择到达时间"
-            format="HH:mm"
-            value-format="HH:mm:ss"
-            class="form-picker"
-          />
-        </el-form-item>
         <el-form-item label="监测类型">
           <el-select v-model="form.monitorType" style="width: 100%;" class="form-select">
             <el-option
@@ -620,10 +542,63 @@ function priceTrend(history: PricePoint[]) {
             />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="form.monitorType !== 'HOTEL'" label="出发地" required>
+          <el-input
+            v-model="form.departure"
+            placeholder="例如：北京"
+            maxlength="50"
+            show-word-limit
+            class="form-input"
+          />
+        </el-form-item>
+        <el-form-item label="目的地" required>
+          <el-input
+            v-model="form.destination"
+            placeholder="例如：上海"
+            maxlength="50"
+            show-word-limit
+            class="form-input"
+          />
+        </el-form-item>
+        <el-form-item v-if="form.monitorType !== 'HOTEL'" label="舱位/席别">
+          <div class="field-with-hint">
+            <el-select
+              v-model="form.ticketClass"
+              placeholder="全部舱位/席别"
+              clearable
+              class="form-select"
+            >
+              <el-option
+                v-for="opt in ticketClassOptions[form.monitorType || 'FLIGHT']"
+                :key="opt.value"
+                :label="opt.label"
+                :value="opt.value"
+              />
+            </el-select>
+            <span class="form-hint">不选择时监测该路线的全部车次或航班</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="出行日期" required>
+          <div class="field-with-hint">
+          <el-date-picker
+            v-model="travelDateRange"
+            type="daterange"
+            unlink-panels
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
+            :disabled-date="disablePastDates"
+            style="width: 100%;"
+            class="form-picker"
+          />
+            <span class="form-hint">最多选择未来 90 天，系统监测范围内的最低可用价格</span>
+          </div>
+        </el-form-item>
         <el-form-item label="目标价格">
           <el-input-number
             v-model="form.targetPrice"
-            :min="0"
+            :min="0.01"
             :precision="2"
             :step="100"
             placeholder="期望达到的价格"
@@ -635,41 +610,6 @@ function priceTrend(history: PricePoint[]) {
       <template #footer>
         <el-button class="dialog-btn" @click="showDialog = false">取消</el-button>
         <el-button type="primary" :loading="submitting" class="dialog-btn primary" @click="submit">创建</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="showTrainSelector" title="选择车次" width="600px" class="train-dialog">
-      <div v-loading="searchingTrains">
-        <div v-if="availableTrains.length === 0" class="empty-state">
-          <el-empty description="未找到匹配的车次" />
-        </div>
-        <div v-else class="train-list">
-          <div
-            v-for="train in availableTrains"
-            :key="train.id"
-            class="train-item"
-            :class="{ selected: selectedTrainId === train.id }"
-            @click="selectTrain(train)"
-          >
-            <div class="train-header">
-              <span class="train-number">{{ train.trainNumber }}</span>
-              <span class="train-type">{{ train.trainType === 'CRH' ? '高铁' : '普速' }}</span>
-            </div>
-            <div class="train-time">
-              <span class="time">{{ formatTime(train.departureTime) }}</span>
-              <span class="arrow">→</span>
-              <span class="time">{{ formatTime(train.arrivalTime) }}</span>
-            </div>
-            <div class="train-info">
-              <span class="duration">{{ train.durationMinutes }}分钟</span>
-              <span class="ticket-class">{{ getTicketClassLabel(train.ticketClass) }}</span>
-              <span class="price">¥{{ train.price.toLocaleString() }}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <template #footer>
-        <el-button class="dialog-btn" @click="showTrainSelector = false">关闭</el-button>
       </template>
     </el-dialog>
   </div>
@@ -859,7 +799,7 @@ function priceTrend(history: PricePoint[]) {
   flex-shrink: 0;
 }
 
-.time-display {
+.date-range-display {
   font-size: 13px;
   color: var(--text-muted);
   white-space: nowrap;
@@ -1128,9 +1068,17 @@ function priceTrend(history: PricePoint[]) {
   }
 }
 
-.search-train-btn {
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
-  border: none;
+.field-with-hint {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .dialog-btn {
@@ -1144,127 +1092,6 @@ function priceTrend(history: PricePoint[]) {
   border: none;
 }
 
-.selected-train {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--hover-bg);
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(var(--primary-rgb), 0.2);
-  color: var(--text-primary);
-}
-
-.train-price {
-  margin-left: auto;
-  font-weight: 600;
-  color: var(--primary-light);
-}
-
-.train-dialog {
-  :deep(.el-dialog) {
-    background: var(--input-bg);
-    backdrop-filter: blur(20px);
-    border: 1px solid rgba(var(--primary-rgb), 0.2);
-    border-radius: 20px;
-  }
-  :deep(.el-dialog__title) {
-    color: var(--text-primary);
-  }
-}
-
-.train-list {
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-.train-item {
-  padding: 16px;
-  border: 2px solid transparent;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.2s;
-  margin-bottom: 8px;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-}
-
-.train-item:hover {
-  background: var(--input-bg);
-  border-color: rgba(var(--primary-rgb), 0.3);
-}
-
-.train-item.selected {
-  background: rgba(var(--primary-rgb), 0.15);
-  border-color: rgba(var(--primary-rgb), 0.5);
-}
-
-.train-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.train-number {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.train-type {
-  font-size: 12px;
-  color: #fff;
-  background: rgba(var(--primary-rgb), 0.5);
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-
-.train-time {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.train-time .time {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.train-time .arrow {
-  font-size: 16px;
-  color: var(--text-muted);
-  margin: 0 16px;
-}
-
-.train-info {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.train-info .duration {
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.train-info .ticket-class {
-  font-size: 13px;
-  color: var(--text-secondary);
-  background: var(--border-color);
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-
-.train-info .price {
-  margin-left: auto;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--error-color);
-}
-
 @media (max-width: 768px) {
   .monitor-grid {
     grid-template-columns: 1fr;
@@ -1276,10 +1103,6 @@ function priceTrend(history: PricePoint[]) {
 
   .price-value {
     font-size: 13px;
-  }
-
-  .train-time .time {
-    font-size: 16px;
   }
 }
 </style>

@@ -43,10 +43,13 @@ spring:
             allow-credentials: true
 
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,gateway
+        include: health,info,metrics,prometheus,gateway
   endpoint:
     health:
       show-details: when-authorized

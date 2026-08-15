@@ -1,0 +1,10 @@
+{"id":"cn-budget-3d","prompt":"广州三日游，2人，预算3000元，喜欢本地美食，优先公共交通","destinations":["广州"],"days":3,"maxBudget":3000,"requiredCategories":["transport","dining","sightseeing"]}
+{"id":"cn-family-5d","prompt":"北京亲子五日游，带8岁儿童，节奏轻松，安排博物馆但不要每天早起","destinations":["北京"],"days":5,"requiredCategories":["transport","dining","sightseeing"],"constraints":["family-friendly","relaxed"]}
+{"id":"cn-elderly-4d","prompt":"成都四日游，同行有老人，减少步行，预算5000元","destinations":["成都"],"days":4,"maxBudget":5000,"constraints":["low-walking"]}
+{"id":"multi-city-7d","prompt":"广州、深圳、佛山七天情侣游，包含日落和夜景，总预算10000元","destinations":["广州","深圳","佛山"],"days":7,"maxBudget":10000,"constraints":["romantic","sunset"]}
+{"id":"japan-anime-5d","prompt":"东京五日动漫与美食之旅，预算15000元人民币","destinations":["东京"],"days":5,"maxBudget":15000,"constraints":["anime","food"]}
+{"id":"rainy-backup","prompt":"杭州周末两日游，请为下雨准备室内替代方案","destinations":["杭州"],"days":2,"constraints":["indoor-backup"]}
+{"id":"dietary","prompt":"西安三日游，同行者吃素且对花生过敏","destinations":["西安"],"days":3,"constraints":["vegetarian","peanut-allergy"]}
+{"id":"accessibility","prompt":"上海三日无障碍旅行，使用轮椅，酒店靠近地铁","destinations":["上海"],"days":3,"constraints":["wheelchair-accessible","near-metro"]}
+{"id":"business-leisure","prompt":"深圳出差后增加两天休闲安排，工作日晚上才有时间","destinations":["深圳"],"days":2,"constraints":["evening-only"]}
+{"id":"conflict-check","prompt":"南京一日游，上午中山陵，下午博物院，晚上返程，不安排时间冲突","destinations":["南京"],"days":1,"constraints":["no-time-conflict"]}

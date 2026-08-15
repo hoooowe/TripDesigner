@@ -11,15 +11,15 @@ import com.tripdesigner.price.domain.MonitorType;
 import com.tripdesigner.price.domain.PriceMonitor;
 import com.tripdesigner.price.domain.PriceMonitorRepository;
 import com.tripdesigner.price.domain.TicketClass;
-import com.tripdesigner.price.domain.TrainTicketInfo;
-import com.tripdesigner.price.domain.TrainTicketRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalTime;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
@@ -37,65 +37,46 @@ public class PriceMonitorAppService {
 
     private final PriceMonitorRepository repository;
     private final PriceMonitorService priceService;
-    private final TrainTicketRepository trainTicketRepository;
 
-    private static final String PRICE_SOURCE = "simulated";
+    private static final String PRICE_SOURCE = "route-window-lowest";
+    private static final int DEFAULT_WINDOW_DAYS = 30;
+    private static final int MAX_WINDOW_DAYS = 90;
+
+    @Value("${trip.price.monitor-batch-size:200}")
+    private int monitorBatchSize = 200;
 
     @Transactional
     public PriceMonitorVo createMonitor(CreateMonitorRequest req) {
         UserContext ctx = requireAuth();
         MonitorType type = parseMonitorType(req.getMonitorType());
         TicketClass ticketClass = parseTicketClass(req.getTicketClass());
-
-        LocalTime departureTime = req.getDepartureTime();
-        LocalTime arrivalTime = req.getArrivalTime();
-
-        if (type == MonitorType.TRAIN && req.getDeparture() != null && !req.getDeparture().isBlank()) {
-            TrainTicketInfo matchedTicket = findMatchedTrainTicket(
-                    req.getDeparture(), req.getDestination(), ticketClass);
-            if (matchedTicket != null) {
-                if (departureTime == null) {
-                    departureTime = matchedTicket.getDepartureTime();
-                }
-                if (arrivalTime == null) {
-                    arrivalTime = matchedTicket.getArrivalTime();
-                }
-                if (ticketClass == null) {
-                    ticketClass = matchedTicket.getTicketClass();
-                }
-            }
+        String departure = trimToNull(req.getDeparture());
+        String destination = req.getDestination().trim();
+        if (type != MonitorType.HOTEL && departure == null) {
+            throw new BizException(ResultCode.COMMON_BAD_REQUEST,
+                    "departure is required for flight or train monitoring");
         }
+        LocalDate travelStartDate = req.getTravelStartDate() != null
+                ? req.getTravelStartDate()
+                : LocalDate.now();
+        LocalDate travelEndDate = req.getTravelEndDate() != null
+                ? req.getTravelEndDate()
+                : travelStartDate.plusDays(DEFAULT_WINDOW_DAYS);
+        validateTravelWindow(travelStartDate, travelEndDate);
 
         PriceMonitor monitor = PriceMonitor.create(
                 ctx.userId(),
                 req.getTripId(),
-                req.getDestination(),
-                req.getDeparture(),
+                destination,
+                departure,
                 type,
                 ticketClass,
-                departureTime,
-                arrivalTime,
+                travelStartDate,
+                travelEndDate,
                 req.getTargetPrice()
         );
         PriceMonitor saved = repository.save(monitor);
         return PriceMonitorVo.from(saved);
-    }
-
-    private TrainTicketInfo findMatchedTrainTicket(String departure, String destination, TicketClass ticketClass) {
-        try {
-            List<TrainTicketInfo> tickets;
-            if (ticketClass != null) {
-                tickets = trainTicketRepository.findByRouteAndClass(departure, destination, ticketClass);
-            } else {
-                tickets = trainTicketRepository.findByRoute(departure, destination);
-            }
-            if (!tickets.isEmpty()) {
-                return tickets.get(0);
-            }
-        } catch (Exception e) {
-            log.warn("[PriceMonitorAppService] Failed to find matched train ticket: {}", e.getMessage());
-        }
-        return null;
     }
 
     @Transactional(readOnly = true)
@@ -137,26 +118,39 @@ public class PriceMonitorAppService {
      */
     @Transactional
     public int checkAndNotifyPriceDrop() {
-        List<PriceMonitor> actives = repository.findByStatus(MonitorStatus.ACTIVE);
         int triggered = 0;
-        for (PriceMonitor monitor : actives) {
-            try {
-                BigDecimal currentPrice = priceService.fetchCurrentPrice(
-                        monitor.getDeparture(), monitor.getDestination(), 
-                        monitor.getMonitorType(), monitor.getTicketClass());
-                PriceMonitor updated = monitor.withUpdatedPrice(currentPrice, PRICE_SOURCE);
-                if (updated.shouldNotify()) {
-                    updated = markNotified(updated);
-                    triggered++;
-                    log.info("[PriceMonitor] Triggered: monitorId={} destination={} currentPrice={} targetPrice={}",
-                            updated.getId(), updated.getDestination(),
-                            updated.getCurrentPrice(), updated.getTargetPrice());
+        long cursor = 0L;
+        int batchSize = Math.max(1, Math.min(monitorBatchSize, 1000));
+        while (true) {
+            List<PriceMonitor> batch = repository.findActiveBatchAfterId(cursor, batchSize);
+            if (batch.isEmpty()) break;
+            for (PriceMonitor monitor : batch) {
+                cursor = Math.max(cursor, monitor.getId());
+                try {
+                    if (monitor.getTravelEndDate() != null
+                            && monitor.getTravelEndDate().isBefore(LocalDate.now())) {
+                        repository.save(monitor.withStatus(MonitorStatus.EXPIRED));
+                        continue;
+                    }
+                    BigDecimal currentPrice = priceService.fetchLowestPrice(
+                            monitor.getDeparture(), monitor.getDestination(),
+                            monitor.getMonitorType(), monitor.getTicketClass(),
+                            monitor.getTravelStartDate(), monitor.getTravelEndDate());
+                    PriceMonitor updated = monitor.withUpdatedPrice(currentPrice, PRICE_SOURCE);
+                    if (updated.shouldNotify()) {
+                        updated = markNotified(updated);
+                        triggered++;
+                        log.info("[PriceMonitor] Triggered: monitorId={} destination={} currentPrice={} targetPrice={}",
+                                updated.getId(), updated.getDestination(),
+                                updated.getCurrentPrice(), updated.getTargetPrice());
+                    }
+                    repository.save(updated);
+                } catch (Exception e) {
+                    log.warn("[PriceMonitor] Check failed for monitorId={}: {}",
+                            monitor.getId(), e.getMessage());
                 }
-                repository.save(updated);
-            } catch (Exception e) {
-                log.warn("[PriceMonitor] Check failed for monitorId={}: {}",
-                        monitor.getId(), e.getMessage());
             }
+            if (batch.size() < batchSize) break;
         }
         if (triggered > 0) {
             log.info("[PriceMonitor] Price drop notifications sent: count={}", triggered);
@@ -178,8 +172,8 @@ public class PriceMonitorAppService {
                 .destination(triggered.getDestination())
                 .departure(triggered.getDeparture())
                 .ticketClass(triggered.getTicketClass())
-                .departureTime(triggered.getDepartureTime())
-                .arrivalTime(triggered.getArrivalTime())
+                .travelStartDate(triggered.getTravelStartDate())
+                .travelEndDate(triggered.getTravelEndDate())
                 .monitorType(triggered.getMonitorType())
                 .targetPrice(triggered.getTargetPrice())
                 .currentPrice(triggered.getCurrentPrice())
@@ -218,6 +212,26 @@ public class PriceMonitorAppService {
         } catch (IllegalArgumentException e) {
             throw new BizException(ResultCode.COMMON_BAD_REQUEST, "invalid ticketClass: " + value);
         }
+    }
+
+    private void validateTravelWindow(LocalDate startDate, LocalDate endDate) {
+        if (startDate.isBefore(LocalDate.now())) {
+            throw new BizException(ResultCode.COMMON_BAD_REQUEST,
+                    "travelStartDate cannot be in the past");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new BizException(ResultCode.COMMON_BAD_REQUEST,
+                    "travelEndDate cannot be before travelStartDate");
+        }
+        if (ChronoUnit.DAYS.between(startDate, endDate) > MAX_WINDOW_DAYS) {
+            throw new BizException(ResultCode.COMMON_BAD_REQUEST,
+                    "travel date range cannot exceed " + MAX_WINDOW_DAYS + " days");
+        }
+    }
+
+    private String trimToNull(String value) {
+        if (value == null || value.isBlank()) return null;
+        return value.trim();
     }
 
     private UserContext requireAuth() {

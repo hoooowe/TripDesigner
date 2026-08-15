@@ -302,8 +302,8 @@ export interface CreateMonitorRequest {
   destination: string
   departure?: string
   ticketClass?: string
-  departureTime?: string
-  arrivalTime?: string
+  travelStartDate?: string
+  travelEndDate?: string
   monitorType?: string
   targetPrice?: number
   tripId?: number
@@ -320,8 +320,8 @@ export interface PriceMonitorVO {
   destination: string
   departure: string | null
   ticketClass: string | null
-  departureTime: string | null
-  arrivalTime: string | null
+  travelStartDate: string
+  travelEndDate: string
   monitorType: string
   targetPrice: number | null
   currentPrice: number | null

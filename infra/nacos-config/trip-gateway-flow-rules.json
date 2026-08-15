@@ -1,0 +1,20 @@
+[
+  {
+    "resource": "core-api",
+    "resourceMode": 0,
+    "grade": 1,
+    "count": 100,
+    "intervalSec": 1,
+    "controlBehavior": 0,
+    "burst": 20
+  },
+  {
+    "resource": "identity-api",
+    "resourceMode": 0,
+    "grade": 1,
+    "count": 30,
+    "intervalSec": 1,
+    "controlBehavior": 0,
+    "burst": 5
+  }
+]

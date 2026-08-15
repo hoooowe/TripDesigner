@@ -1,6 +1,7 @@
 package com.tripdesigner.common.mq;
 
 import com.tripdesigner.ai.trip.agent.WorkflowEngine;
+import com.tripdesigner.common.observability.BusinessMetrics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -18,12 +19,13 @@ class WorkflowConsumerTest {
     @Mock private WorkflowEngine workflowEngine;
     @Mock private WorkflowMessageProducer producer;
     @Mock private WorkflowInboxService inboxService;
+    @Mock private BusinessMetrics businessMetrics;
 
     private WorkflowConsumer consumer;
 
     @BeforeEach
     void setUp() {
-        consumer = new WorkflowConsumer(workflowEngine, producer, inboxService);
+        consumer = new WorkflowConsumer(workflowEngine, producer, inboxService, businessMetrics);
     }
 
     @Test
@@ -34,6 +36,7 @@ class WorkflowConsumerTest {
         consumer.handleWorkflowTask(task);
 
         verifyNoInteractions(workflowEngine, producer);
+        verify(businessMetrics).incrementWorkflowDuplicate();
     }
 
     @Test

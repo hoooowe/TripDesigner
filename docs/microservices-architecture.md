@@ -15,7 +15,7 @@ Trip Designer 从单体 Spring Boot 应用迁移到 Spring Cloud Alibaba。改�
 - `trip-identity-service` 独立承载注册、登录、令牌和用户资料；
 - `trip-core-service` 承载尚未迁出的业务领域；
 - Nacos 服务注册、发现和配置导入；
-- Sentinel 客户端接入；
+- Sentinel 客户端接入，并通过 Nacos 动态加载网关/API 流控与慢调用规则；
 - OpenFeign 服务间调用、LoadBalancer 与 Sentinel fallback；
 - Seata AT 全局事务；
 - RabbitMQ Transactional Outbox、Consumer Inbox、Publisher Confirm 与 DLQ；
@@ -58,6 +58,10 @@ flowchart LR
 
 cloud 模式下 core-service 通过 `trip.api.identity.enabled=false` 关闭身份 Controller，防止同一路由由两个服务同时暴露；社区和组队查询用户资料时，通过 OpenFeign 调用 identity-service。local 模式使用同一 `UserDirectory` 契约的本地仓储实现，支持不启动治理组件的轻量开发。
 
+当前 identity-service 为可独立部署模块，但仍通过 core-service 的迁移期 library classifier
+复用 auth/user 源码。它解决了运行时路由和数据写入边界，不等于已经完成源码物理隔离。
+最终目标是将稳定契约抽入 common/contracts，并把 auth/user 源码与 Flyway 所有权迁入 identity。
+
 ## 4. 请求与路由
 
 | 外部路径 | 下游服务 | 下游路径 |
@@ -89,6 +93,23 @@ Nacos 导入使用 `optional:nacos:`。因此配置中心短暂不可用不会�
 - `trip-core-service.yml`：AI 模型、Agent 超时、知识库与消息参数。
 
 密码、JWT Secret、AI Key 不写入 Git 或公共 Nacos配置；应由部署平台 Secret 注入。
+
+Sentinel 规则样例位于 `infra/nacos-config/`：网关按 route ID 控制总体流量，
+core-service 对 AI 提交和知识检索采用不同阈值，并为 AI 慢调用设置熔断规则。
+这些值是本地安全起点，生产阈值必须由压测和实际 P95/错误率校准。
+
+## 5.1 可观测性
+
+三个服务均暴露 `/actuator/prometheus`。core-service 额外记录工作流队列等待、执行结果、
+Inbox 重复消息、价格扫描耗时和提醒触发数等有限基数业务指标。使用以下命令启动本地面板：
+
+```bash
+docker compose --profile microservices --profile observability up -d --build
+```
+
+Prometheus 地址为 `http://localhost:9090`，Grafana 地址为 `http://localhost:3001`。
+Grafana 数据源会自动指向 Prometheus。请求级定位使用结构化日志中的 Request ID，
+不把 userId/sessionId 放入指标标签，以避免时序数据库高基数问题。
 
 ## 6. 服务调用与降级
 

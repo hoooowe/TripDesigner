@@ -29,6 +29,8 @@
 | V5 | 修复历史工作流完成状态 |
 | V6 | 增加 Seata、AI 配额、幂等提交和 MQ Outbox/Inbox 表 |
 | V7 | 为配额预留补充剩余额度快照 |
+| V8 | 将价格监测从固定时刻改为路线与出行日期范围 |
+| V9 | 修正车次库存字段映射，增加开行日期、耗时、车型及路线日期价格索引 |
 
 已经在任何环境执行过的迁移文件不得修改，否则 Flyway 会因 checksum mismatch 拒绝启动。结构变更必须新增更高版本迁移；只有确认数据库结构与本地脚本完全一致时，才可对目标环境执行 `flyway repair`。
 
@@ -291,14 +293,16 @@
 | monitor_type | VARCHAR(20) | FLIGHT/TRAIN/HOTEL |
 | departure | VARCHAR(100) | 出发地 |
 | destination | VARCHAR(100) | 目的地 |
-| departure_time | TIME | 出发时间 |
-| arrival_time | TIME | 到达时间 |
+| travel_start_date | DATE | 监测的出行日期范围起点 |
+| travel_end_date | DATE | 监测的出行日期范围终点（不早于起点） |
 | target_price | DECIMAL(10,2) | 目标价格 |
-| current_price | DECIMAL(10,2) | 当前价格 |
+| current_price | DECIMAL(10,2) | 当前检查周期内全部候选项的最低价 |
 | ticket_class | VARCHAR(20) | 座位等级 |
 | price_history | JSONB | 价格历史记录 |
-| status | VARCHAR(20) | ACTIVE/INACTIVE/TRIGGERED |
+| status | VARCHAR(20) | ACTIVE/TRIGGERED/EXPIRED/CANCELLED |
 | version | INT | 乐观锁 |
+
+机票和火车监测以 `departure + destination + travel_start_date + travel_end_date` 定义范围；`ticket_class` 为空时覆盖全部舱位或席别。固定的 `departure_time`、`arrival_time` 已在 V8 移除。
 
 ### train_ticket_info — 火车票信息表
 
@@ -306,13 +310,21 @@
 |------|------|------|
 | id | BIGINT | 主键 |
 | train_number | VARCHAR(50) | 车次 |
-| departure | VARCHAR(100) | 出发地 |
-| destination | VARCHAR(100) | 目的地 |
+| departure_station | VARCHAR(100) | 出发站 |
+| arrival_station | VARCHAR(100) | 到达站 |
+| service_date | DATE | 开行日期；NULL 表示每日时刻模板 |
 | departure_time | TIME | 出发时间 |
 | arrival_time | TIME | 到达时间 |
 | ticket_class | VARCHAR(20) | 座位等级 |
 | price | DECIMAL(10,2) | 价格 |
+| duration_minutes | INT | 预计耗时（分钟） |
+| train_type | VARCHAR(32) | 车型 |
 | updated_at | TIMESTAMPTZ | 更新时间 |
+
+V9 修复了早期实体使用 `departure/destination` 而数据库实际使用
+`departure_station/arrival_station` 的映射差异。路线价格查询使用
+`departure_station + arrival_station + service_date + ticket_class + price` 联合索引；
+真实供应商数据应写入明确的 `service_date`，NULL 仅用于本地每日时刻模板。
 
 ### multimodal_uploads — 多模态上传表
 

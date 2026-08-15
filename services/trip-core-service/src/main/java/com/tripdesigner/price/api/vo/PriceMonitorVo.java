@@ -10,7 +10,7 @@ import lombok.Getter;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalTime;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -26,8 +26,8 @@ public class PriceMonitorVo {
     private final String destination;
     private final String departure;
     private final String ticketClass;
-    private final LocalTime departureTime;
-    private final LocalTime arrivalTime;
+    private final LocalDate travelStartDate;
+    private final LocalDate travelEndDate;
     private final String monitorType;
     private final BigDecimal targetPrice;
     private final BigDecimal currentPrice;
@@ -46,8 +46,8 @@ public class PriceMonitorVo {
                 .destination(m.getDestination())
                 .departure(m.getDeparture())
                 .ticketClass(ticketClassName(m.getTicketClass()))
-                .departureTime(m.getDepartureTime())
-                .arrivalTime(m.getArrivalTime())
+                .travelStartDate(m.getTravelStartDate())
+                .travelEndDate(m.getTravelEndDate())
                 .monitorType(monitorTypeName(m.getMonitorType()))
                 .targetPrice(m.getTargetPrice())
                 .currentPrice(m.getCurrentPrice())

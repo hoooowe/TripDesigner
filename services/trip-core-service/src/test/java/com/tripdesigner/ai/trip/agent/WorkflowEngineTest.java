@@ -26,6 +26,12 @@ import org.mockito.quality.Strictness;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -101,6 +107,49 @@ class WorkflowEngineTest {
         engine.executeAgents(1L, context);
 
         assertEquals("plan output", context.getShared("planner_output"));
+    }
+
+    @Test
+    void executeAgents_isolates_context_between_concurrent_workflows() throws Exception {
+        CountDownLatch agentsReady = new CountDownLatch(2);
+        CountDownLatch startTogether = new CountDownLatch(1);
+        AtomicReference<WorkflowEngine> engineRef = new AtomicReference<>();
+        AbstractAgent transport = mock(AbstractAgent.class);
+        when(transport.getName()).thenReturn("transport");
+        when(transport.getMaxRetries()).thenReturn(1);
+        when(transport.execute(any())).thenAnswer(invocation -> {
+            AgentContext context = invocation.getArgument(0);
+            agentsReady.countDown();
+            assertTrue(startTogether.await(2, TimeUnit.SECONDS));
+            engineRef.get().setGeneratedTripId(context.getUserId() * 10);
+            return "transport for user " + context.getUserId();
+        });
+
+        WorkflowEngine engine = buildEngine(transport);
+        engineRef.set(engine);
+        AgentContext first = new AgentContext();
+        first.setUserId(1L);
+        first.setUserEmail("first@example.com");
+        AgentContext second = new AgentContext();
+        second.setUserId(2L);
+        second.setUserEmail("second@example.com");
+
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> firstRun = callers.submit(() -> engine.executeAgents(101L, first));
+            Future<?> secondRun = callers.submit(() -> engine.executeAgents(202L, second));
+            assertTrue(agentsReady.await(2, TimeUnit.SECONDS));
+            startTogether.countDown();
+            firstRun.get(3, TimeUnit.SECONDS);
+            secondRun.get(3, TimeUnit.SECONDS);
+        } finally {
+            startTogether.countDown();
+            callers.shutdownNow();
+        }
+
+        assertEquals(10L, first.getTripId());
+        assertEquals(20L, second.getTripId());
+        assertNull(engine.getCurrentContext());
     }
 
     @Test

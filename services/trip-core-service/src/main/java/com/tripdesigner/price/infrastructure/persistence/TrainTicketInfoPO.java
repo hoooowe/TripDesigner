@@ -8,6 +8,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalTime;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Data
@@ -17,10 +18,10 @@ public class TrainTicketInfoPO {
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    @TableField("departure")
+    @TableField("departure_station")
     private String departure;
 
-    @TableField("destination")
+    @TableField("arrival_station")
     private String destination;
 
     @TableField("train_number")
@@ -43,6 +44,9 @@ public class TrainTicketInfoPO {
 
     @TableField("train_type")
     private String trainType;
+
+    @TableField("service_date")
+    private LocalDate serviceDate;
 
     @TableField("created_at")
     private LocalDateTime createdAt;

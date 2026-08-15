@@ -251,6 +251,8 @@ npm run dev
 | `AI_BASE_URL` | AI API 基础 URL | https://token.sensenova.cn |
 | `AI_MODEL` | LLM 模型名 | sensenova-6.7-flash-lite |
 | `JWT_SECRET` | JWT 签名密钥 | 必填（至少 256 位） |
+| `JWT_ACCESS_TTL_MINUTES` | Access Token 有效期 | 30 |
+| `JWT_REFRESH_TTL_DAYS` | Refresh Token 有效期 | 7 |
 | `SPRING_PROFILES_ACTIVE` | 激活配置 | local |
 | `NACOS_SERVER_ADDR` | Nacos 注册与配置中心 | localhost:8848 |
 | `SEATA_REGISTRY_GROUP` | Seata 在 Nacos 中的注册分组 | SEATA_GROUP |
@@ -259,6 +261,9 @@ npm run dev
 | `SEATA_SECRET_KEY` | Seata 控制台签名密钥，生产必须随机生成 | 仅开发默认值 |
 | `INTERNAL_SERVICE_TOKEN` | OpenFeign 内部接口共享 Token，生产必须随机生成 | 仅开发默认值 |
 | `AI_INITIAL_QUOTA` | 用户首次使用时的 AI 生成额度 | 20 |
+| `SCHEDULING_ENABLED` | 是否在当前 core 实例启动定时任务；多副本部署只应由调度实例开启 | true |
+| `PRICE_SIMULATION_ENABLED` | 是否允许本地模拟价格 Provider；接入真实供应商后关闭 | true |
+| `PRICE_MONITOR_BATCH_SIZE` | 每批价格监测任务数 | 200 |
 | `CORS_ALLOWED_ORIGINS` | 网关允许的前端来源 | http://localhost:3000 |
 
 ### 配置文件
@@ -285,6 +290,9 @@ curl "http://localhost:8848/nacos/v1/ns/instance/list?serviceName=seata-server&g
 # 查看工作流主队列和死信队列
 docker compose exec rabbitmq-trip \
   rabbitmqctl list_queues name messages_ready messages_unacknowledged
+
+# 启动 Prometheus + Grafana（需同时启用微服务 profile）
+docker compose --profile microservices --profile observability up -d
 ```
 
 本地默认 profile 关闭 Seata 并使用本地用户目录，适合单服务调试。只有 cloud profile 会启用 OpenFeign 远程身份访问、Nacos 发现和 Seata。修改已经执行过的 Flyway 文件会造成 checksum mismatch；已发布结构只能通过新增迁移文件演进，具体规则见 [数据库设计](database.md#flyway-迁移)。

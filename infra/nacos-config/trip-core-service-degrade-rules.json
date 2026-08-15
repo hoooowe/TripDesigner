@@ -1,0 +1,11 @@
+[
+  {
+    "resource": "/ai/workflow/generate/mq",
+    "grade": 0,
+    "count": 5,
+    "timeWindow": 30,
+    "minRequestAmount": 5,
+    "statIntervalMs": 10000,
+    "slowRatioThreshold": 0.5
+  }
+]

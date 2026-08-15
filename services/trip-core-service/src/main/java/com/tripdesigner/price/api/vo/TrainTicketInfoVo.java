@@ -7,6 +7,7 @@ import lombok.Getter;
 
 import java.math.BigDecimal;
 import java.time.LocalTime;
+import java.time.LocalDate;
 
 @Getter
 @Builder
@@ -22,6 +23,7 @@ public class TrainTicketInfoVo {
     private final LocalTime arrivalTime;
     private final Integer durationMinutes;
     private final String trainType;
+    private final LocalDate serviceDate;
 
     public static TrainTicketInfoVo from(TrainTicketInfo info) {
         return TrainTicketInfoVo.builder()
@@ -35,6 +37,7 @@ public class TrainTicketInfoVo {
                 .arrivalTime(info.getArrivalTime())
                 .durationMinutes(info.getDurationMinutes())
                 .trainType(info.getTrainType())
+                .serviceDate(info.getServiceDate())
                 .build();
     }
 

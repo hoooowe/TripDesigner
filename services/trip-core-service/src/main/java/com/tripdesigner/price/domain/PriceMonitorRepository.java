@@ -15,6 +15,7 @@ public interface PriceMonitorRepository {
     Optional<PriceMonitor> findById(Long id);
     List<PriceMonitor> findByUserId(Long userId);
     List<PriceMonitor> findByStatus(MonitorStatus status);
+    List<PriceMonitor> findActiveBatchAfterId(Long afterId, int limit);
     List<PriceMonitor> findByTripId(Long tripId);
     void deleteById(Long id);
 }

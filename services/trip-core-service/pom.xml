@@ -36,6 +36,10 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
 
         <!-- Spring Cloud Alibaba：Nacos 注册/配置与 Sentinel 服务保护 -->
         <dependency>
@@ -49,6 +53,10 @@
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-sentinel</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.csp</groupId>
+            <artifactId>sentinel-datasource-nacos</artifactId>
         </dependency>
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
@@ -292,8 +300,8 @@
                                         <limit>
                                             <counter>INSTRUCTION</counter>
                                             <value>COVEREDRATIO</value>
-                                            <!-- 以当前 11% 实际覆盖率建立可执行基线；后续只允许逐步上调。 -->
-                                            <minimum>0.10</minimum>
+                                            <!-- CI 从 12% 建立可执行防回退基线，新增逻辑不得让覆盖率跌破基线。 -->
+                                            <minimum>0.12</minimum>
                                         </limit>
                                     </limits>
                                 </rule>

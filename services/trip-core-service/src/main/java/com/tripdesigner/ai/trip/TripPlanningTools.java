@@ -47,12 +47,8 @@ public class TripPlanningTools {
         if (ctx != null) {
             return ctx;
         }
-        // 2. 从 AgentContextHolder 获取（timeout 线程场景）
+        // 2. 从当前 Agent 执行线程绑定的上下文获取
         AgentContext agentCtx = AgentContextHolder.get();
-        if (agentCtx == null && workflowEngine != null) {
-            // 3. 从 WorkflowEngine 实例字段获取（LLM 工具调用跨线程场景）
-            agentCtx = workflowEngine.getCurrentContext();
-        }
         if (agentCtx != null && agentCtx.getUserId() != null) {
             return new UserContext(agentCtx.getUserId(), agentCtx.getUserEmail());
         }

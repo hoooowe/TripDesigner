@@ -217,7 +217,25 @@ Key 允许 1–64 个字母、数字及 `.`、`_`、`:`、`-`。同一次用户�
 | GET | `/price-monitors/{id}` | 是 | 监测详情 |
 | PUT | `/price-monitors/{id}/cancel` | 是 | 停止监测 |
 | DELETE | `/price-monitors/{id}` | 是 | 删除监测 |
-| GET | `/price-monitors/trains` | 是 | 查询火车价格候选项 |
+| GET | `/price-monitors/trains` | 是 | 运维/调试时查询路线内的火车价格候选项，不绑定具体监测 |
+
+创建机票或火车监测时传入路线和出行日期范围，不选择舱位/席别表示监测全部候选项：
+
+```json
+{
+  "monitorType": "TRAIN",
+  "departure": "北京",
+  "destination": "上海",
+  "travelStartDate": "2026-08-10",
+  "travelEndDate": "2026-09-08",
+  "ticketClass": null,
+  "targetPrice": 500
+}
+```
+
+日期范围最长 90 天，开始日期不能早于当天。系统每小时通过 `PriceQuoteProvider` 查询范围内的候选报价，并把最低可用价格写入 `currentPrice`；`ticketClass` 仅作为可选过滤条件。当前仓库已实现基于本地铁路库存的真实车次 Provider；航班、酒店等外部来源预留统一接入契约，在未配置供应商时只会使用可关闭的本地模拟 fallback，不能视为真实供应商报价。范围结束后监测自动转为 `EXPIRED`。
+
+`GET /price-monitors/trains` 返回的候选项包含 `serviceDate`。铁路库存中的 `serviceDate` 为 `NULL` 时表示本地每日运行模板，否则只匹配实际开行日期。
 
 当前价格监测接口会记录目标价触发状态，但尚未提供站内信或邮件等可验证的通知送达接口。
 
