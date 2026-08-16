@@ -37,6 +37,7 @@ public class PriceMonitorAppService {
 
     private final PriceMonitorRepository repository;
     private final PriceMonitorService priceService;
+    private final PriceMonitorScanPersistenceService scanPersistenceService;
 
     private static final String PRICE_SOURCE = "route-window-lowest";
     private static final int DEFAULT_WINDOW_DAYS = 30;
@@ -116,7 +117,6 @@ public class PriceMonitorAppService {
      *
      * @return 本次触发的监测数量
      */
-    @Transactional
     public int checkAndNotifyPriceDrop() {
         int triggered = 0;
         long cursor = 0L;
@@ -129,7 +129,7 @@ public class PriceMonitorAppService {
                 try {
                     if (monitor.getTravelEndDate() != null
                             && monitor.getTravelEndDate().isBefore(LocalDate.now())) {
-                        repository.save(monitor.withStatus(MonitorStatus.EXPIRED));
+                        scanPersistenceService.persist(monitor.withStatus(MonitorStatus.EXPIRED), false);
                         continue;
                     }
                     BigDecimal currentPrice = priceService.fetchLowestPrice(
@@ -137,14 +137,16 @@ public class PriceMonitorAppService {
                             monitor.getMonitorType(), monitor.getTicketClass(),
                             monitor.getTravelStartDate(), monitor.getTravelEndDate());
                     PriceMonitor updated = monitor.withUpdatedPrice(currentPrice, PRICE_SOURCE);
-                    if (updated.shouldNotify()) {
+                    boolean shouldNotify = updated.shouldNotify();
+                    if (shouldNotify) {
                         updated = markNotified(updated);
                         triggered++;
                         log.info("[PriceMonitor] Triggered: monitorId={} destination={} currentPrice={} targetPrice={}",
                                 updated.getId(), updated.getDestination(),
                                 updated.getCurrentPrice(), updated.getTargetPrice());
                     }
-                    repository.save(updated);
+                    // 网络价格查询已结束；每个监测仅在这个短事务中更新并创建提醒。
+                    scanPersistenceService.persist(updated, shouldNotify);
                 } catch (Exception e) {
                     log.warn("[PriceMonitor] Check failed for monitorId={}: {}",
                             monitor.getId(), e.getMessage());
@@ -153,7 +155,7 @@ public class PriceMonitorAppService {
             if (batch.size() < batchSize) break;
         }
         if (triggered > 0) {
-            log.info("[PriceMonitor] Price drop notifications sent: count={}", triggered);
+            log.info("[PriceMonitor] Durable in-app price alerts created: count={}", triggered);
         }
         return triggered;
     }

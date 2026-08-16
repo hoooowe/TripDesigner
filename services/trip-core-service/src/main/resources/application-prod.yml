@@ -19,3 +19,8 @@ spring:
           stream: false
 jwt:
   secret: ${JWT_SECRET}
+
+trip:
+  messaging:
+    result-fanout:
+      enabled: true

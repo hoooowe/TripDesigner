@@ -6,6 +6,8 @@ import io.github.bucket4j.Refill;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.Duration;
 import java.util.Iterator;
@@ -18,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * 策略：
  * - 按用户 ID（已登录）或客户端 IP（匿名）维度限流
- * - 默认每个桶每分钟 30 次请求（可配置）
+ * - 默认普通请求每分钟 200 次，AI 工作流每分钟 30 次（均可配置）
  * - 超出限制返回 429 Too Many Requests
  *
  * 内存管理：
@@ -31,8 +33,6 @@ import java.util.concurrent.atomic.AtomicLong;
 @Component
 public class RateLimiter {
 
-    private static final int DEFAULT_CAPACITY = 200;
-    private static final int DEFAULT_REFILL_PER_MINUTE = 200;
     /** 桶的最大空闲时间，超过后会被清理（与限流窗口 1min 相比有充裕余量） */
     private static final Duration BUCKET_TTL = Duration.ofMinutes(10);
 
@@ -40,14 +40,23 @@ public class RateLimiter {
 
     private final int capacity;
     private final int refillPerMinute;
+    private final int aiCapacity;
+    private final int aiRefillPerMinute;
 
-    public RateLimiter() {
-        this(DEFAULT_CAPACITY, DEFAULT_REFILL_PER_MINUTE);
+    @Autowired
+    public RateLimiter(
+            @Value("${trip.rate-limit.default-capacity:200}") int capacity,
+            @Value("${trip.rate-limit.default-refill-per-minute:200}") int refillPerMinute,
+            @Value("${trip.rate-limit.ai-capacity:30}") int aiCapacity,
+            @Value("${trip.rate-limit.ai-refill-per-minute:30}") int aiRefillPerMinute) {
+        this.capacity = capacity;
+        this.refillPerMinute = refillPerMinute;
+        this.aiCapacity = aiCapacity;
+        this.aiRefillPerMinute = aiRefillPerMinute;
     }
 
     public RateLimiter(int capacity, int refillPerMinute) {
-        this.capacity = capacity;
-        this.refillPerMinute = refillPerMinute;
+        this(capacity, refillPerMinute, 30, 30);
     }
 
     /**
@@ -70,7 +79,8 @@ public class RateLimiter {
      * 为 AI 工作流等重资源接口单独配置限流。
      */
     public boolean tryConsumeAi(String key) {
-        BucketEntry entry = buckets.computeIfAbsent("ai:" + key, k -> new BucketEntry(newBucket(30, 30)));
+        BucketEntry entry = buckets.computeIfAbsent("ai:" + key,
+                k -> new BucketEntry(newBucket(aiCapacity, aiRefillPerMinute)));
         entry.touch();
         boolean allowed = entry.bucket.tryConsume(1);
         if (!allowed) {

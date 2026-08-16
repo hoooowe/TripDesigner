@@ -11,6 +11,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -21,7 +22,7 @@ import java.util.Objects;
  * 提供 document 索引（向量化并存储）和相似度检索两个核心方法，
  * 供 RagMemoryService（方案1）和 DestinationKnowledgeService（方案2）复用。
  *
- * 向量存储使用 PostgreSQL pgvector，表结构见 V12 迁移脚本。
+ * 向量存储使用 PostgreSQL pgvector，表结构见 V1 迁移脚本。
  * metadata 中通过 doc_type 区分文档类型。
  */
 @Slf4j
@@ -33,7 +34,7 @@ public class RagService {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
 
-    private static final String RAG_CACHE_PREFIX = "rag:search:";
+    private static final String RAG_CACHE_PREFIX = "rag:search:documents:v2:";
     private static final Duration RAG_CACHE_TTL = Duration.ofHours(1);
 
     /**
@@ -61,13 +62,20 @@ public class RagService {
      * @return 匹配的文档内容列表
      */
     public List<String> search(String query, int topK, String metadataFilterExpression) {
+        return searchDocuments(query, topK, metadataFilterExpression).stream()
+                .map(RagDocument::content)
+                .toList();
+    }
+
+    /** 检索内容及其来源元数据，供需要可追溯引用的 Prompt 组装使用。 */
+    public List<RagDocument> searchDocuments(String query, int topK, String metadataFilterExpression) {
         // 尝试从缓存读取
         String cacheKey = RAG_CACHE_PREFIX + Integer.toHexString(Objects.hash(query, topK, metadataFilterExpression));
         try {
             String cached = redisTemplate.opsForValue().get(cacheKey);
             if (cached != null) {
                 log.debug("[RagService] Cache hit for query: {}", truncate(query, 80));
-                return objectMapper.readValue(cached, new TypeReference<List<String>>() {});
+                return objectMapper.readValue(cached, new TypeReference<List<RagDocument>>() {});
             }
         } catch (Exception e) {
             log.debug("[RagService] Cache read failed: {}", e.getMessage());
@@ -91,7 +99,10 @@ public class RagService {
             }
 
             log.debug("[RagService] Found {} results for query: {}", results.size(), truncate(query, 80));
-            List<String> textResults = results.stream().map(Document::getText).toList();
+            List<RagDocument> textResults = results.stream()
+                    .map(document -> new RagDocument(document.getText(),
+                            document.getMetadata() == null ? Map.of() : new HashMap<>(document.getMetadata())))
+                    .toList();
 
             // 写入缓存
             try {
@@ -105,6 +116,9 @@ public class RagService {
             log.warn("[RagService] Search failed: {}", e.getMessage());
             return List.of();
         }
+    }
+
+    public record RagDocument(String content, Map<String, Object> metadata) {
     }
 
     /**

@@ -59,6 +59,7 @@ class WorkflowEngineTest {
     @Mock private WorkflowSessionRepository sessionRepo;
     @Mock private WorkflowStepRepository stepRepo;
     @Mock private WorkflowSessionSetupService setupService;
+    @Mock private WorkflowCompletionService completionService;
     @Mock private com.tripdesigner.ai.trip.LanguageDetector languageDetector;
 
     private ObjectMapper objectMapper;
@@ -88,13 +89,13 @@ class WorkflowEngineTest {
     void executeAgents_aborts_after_two_consecutive_failures() {
         AbstractAgent failingPlanner = stubFailingAgent("planner");
         AbstractAgent failingTransport = stubFailingAgent("transport");
-        AbstractAgent dining = stubAgent("dining", "dining output");
-        WorkflowEngine engine = buildEngine(failingPlanner, failingTransport, dining);
+        AbstractAgent activity = stubAgent("activity", "activity output");
+        WorkflowEngine engine = buildEngine(failingPlanner, failingTransport, activity);
 
         AgentContext context = new AgentContext();
 
         assertThrows(BizException.class, () -> engine.executeAgents(1L, context));
-        assertNull(context.getShared("dining_output"));
+        assertNull(context.getShared("activity_output"));
     }
 
     @Test
@@ -208,6 +209,22 @@ class WorkflowEngineTest {
     }
 
     @Test
+    void cancel_updates_database_when_workflow_runs_on_another_instance() {
+        WorkflowEngine engine = buildEngine();
+        when(sessionRepo.findById(9L)).thenReturn(Optional.of(WorkflowSession.builder()
+                .id(9L)
+                .userId(1L)
+                .status(WorkflowStatus.RUNNING)
+                .build()));
+        when(sessionRepo.updateStatus(9L, WorkflowStatus.CANCELLED, "cancelled by user"))
+                .thenReturn(true);
+
+        engine.cancel(9L, 1L);
+
+        verify(sessionRepo).updateStatus(9L, WorkflowStatus.CANCELLED, "cancelled by user");
+    }
+
+    @Test
     void getWorkflowDetails_rejects_workflow_owned_by_another_user() {
         WorkflowEngine engine = buildEngine();
         when(sessionRepo.findById(9L)).thenReturn(Optional.of(WorkflowSession.builder()
@@ -235,7 +252,8 @@ class WorkflowEngineTest {
                 objectMapper,
                 props,
                 languageDetector,
-                setupService
+                setupService,
+                completionService
         );
     }
 

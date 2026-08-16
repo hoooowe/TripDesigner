@@ -72,12 +72,15 @@ public class WorkflowSessionRepositoryImpl implements WorkflowSessionRepository 
      * @param errorMessage 错误信息
      */
     @Override
-    public void updateStatus(Long id, WorkflowStatus status, String errorMessage) {
+    public boolean updateStatus(Long id, WorkflowStatus status, String errorMessage) {
         WorkflowSessionPO po = new WorkflowSessionPO();
-        po.setId(id);
         po.setStatus(status.name());
         po.setErrorMessage(errorMessage);
-        mapper.updateById(po);
+        return mapper.update(po,
+                Wrappers.<WorkflowSessionPO>lambdaUpdate()
+                        .eq(WorkflowSessionPO::getId, id)
+                        .in(WorkflowSessionPO::getStatus,
+                                WorkflowStatus.PENDING.name(), WorkflowStatus.RUNNING.name())) == 1;
     }
 
     /**
@@ -88,14 +91,17 @@ public class WorkflowSessionRepositoryImpl implements WorkflowSessionRepository 
      * @param completedAt 完成时间
      */
     @Override
-    public void complete(Long id, Instant completedAt) {
+    public boolean complete(Long id, Instant completedAt) {
         WorkflowSessionPO po = new WorkflowSessionPO();
-        po.setId(id);
         po.setStatus(WorkflowStatus.COMPLETED.name());
         po.setErrorMessage(null);
         po.setCompletedAt(completedAt);
         po.setUpdatedAt(Instant.now());
-        mapper.updateById(po);
+        return mapper.update(po,
+                Wrappers.<WorkflowSessionPO>lambdaUpdate()
+                        .eq(WorkflowSessionPO::getId, id)
+                        .in(WorkflowSessionPO::getStatus,
+                                WorkflowStatus.PENDING.name(), WorkflowStatus.RUNNING.name())) == 1;
     }
 
     @Override

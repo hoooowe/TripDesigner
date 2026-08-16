@@ -89,6 +89,9 @@ trip:
   clients:
     identity:
       remote: true
+  messaging:
+    result-fanout:
+      enabled: true
 
 management:
   prometheus:

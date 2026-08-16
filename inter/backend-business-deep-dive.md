@@ -11,7 +11,9 @@
 | AI 提交与短事务 | [AiGenerationSubmissionService](../services/trip-core-service/src/main/java/com/tripdesigner/ai/trip/AiGenerationSubmissionService.java) |
 | 可靠消息 | [Outbox Publisher](../services/trip-core-service/src/main/java/com/tripdesigner/common/mq/WorkflowOutboxPublisher.java)、[Inbox](../services/trip-core-service/src/main/java/com/tripdesigner/common/mq/WorkflowInboxService.java)、[Consumer](../services/trip-core-service/src/main/java/com/tripdesigner/common/mq/WorkflowConsumer.java) |
 | Agent 编排与并发隔离 | [WorkflowEngine](../services/trip-core-service/src/main/java/com/tripdesigner/ai/trip/agent/WorkflowEngine.java)、[并发测试](../services/trip-core-service/src/test/java/com/tripdesigner/ai/trip/agent/WorkflowEngineTest.java) |
+| Agent 副作用幂等 | [ToolExecutionService](../services/trip-core-service/src/main/java/com/tripdesigner/ai/trip/ToolExecutionService.java)、[完成事务](../services/trip-core-service/src/main/java/com/tripdesigner/ai/trip/agent/WorkflowCompletionService.java) |
 | 价格供应商反腐层 | [Provider 接口](../services/trip-core-service/src/main/java/com/tripdesigner/price/domain/PriceQuoteProvider.java)、[铁路 Provider](../services/trip-core-service/src/main/java/com/tripdesigner/price/infrastructure/provider/TrainPriceQuoteProvider.java)、[V8/V9 数据迁移](../services/trip-core-service/src/main/resources/db/migration/V9__fix_train_inventory_for_price_windows.sql) |
+| 价格调度与提醒 | [分布式任务租约](../services/trip-core-service/src/main/java/com/tripdesigner/common/scheduling/DistributedJobLeaseService.java)、[提醒短事务](../services/trip-core-service/src/main/java/com/tripdesigner/price/application/PriceMonitorScanPersistenceService.java) |
 | 可观测性与治理 | [业务指标](../services/trip-core-service/src/main/java/com/tripdesigner/common/observability/BusinessMetrics.java)、[Sentinel 动态规则](../infra/nacos-config/trip-core-service-flow-rules.json)、[Prometheus 配置](../infra/prometheus/prometheus.yml) |
 | 验证资产 | [CI](../.github/workflows/ci.yml)、[k6 场景](../infra/loadtest/README.md)、[AI 评测集与口径](evaluation/README.md) |
 
@@ -88,6 +90,7 @@ LLM 可能运行数分钟。如果将其放入全局事务，会长期占用数�
 | Core 在 Outbox 前失败 | 提交失败 | Seata 回滚配额和核心分支 | 重试相同 Idempotency Key |
 | RabbitMQ 暂不可用 | HTTP 提交仍可成功 | Outbox 保持 FAILED/PENDING | 指数退避重新发布，达到阈值转 DEAD 并告警 |
 | Broker Confirm 后进程宕机 | 用户无额外感知 | 可能重复投递 | Inbox 去重 |
+| Consumer claim 后宕机 | 页面暂时停留在运行中 | Inbox 保留 PROCESSING 租约 | 心跳停止后租约过期，延迟队列中的消息重新 claim；fencing token 拒绝旧 Worker 回写 |
 | Consumer 执行失败 | 工作流标记 FAILED | Inbox 记录失败，消息进入 DLQ | 排查后重放；不无限重入主队列消耗 Token |
 | 结果推送失败 | 页面可能收不到即时通知 | 工作流状态仍已持久化 | 前端按 sessionId 轮询恢复 |
 
@@ -124,7 +127,11 @@ Planner 先生成公共约束；六个领域 Agent 只依赖 Planner，因此可
 
 这个问题体现了：`volatile` 解决的是可见性，不是请求级隔离；ThreadLocal 也必须在线程池边界主动传播和清理，否则会丢失或泄漏上下文。
 
-### 5.3 Agent 失败为什么不一律终止
+### 5.3 为什么 Agent 重试还需要工具幂等
+
+线程超时只能取消当前等待，底层 LLM/HTTP 调用不保证立即停止；MQ 租约恢复也可能在极端情况下形成并行旧 Worker。因此不能只依赖 Inbox 防重复。当前写工具以 `sessionId + agentName + toolName + 规范化参数` 生成唯一执行键，账本插入、行程写入和结果保存处在同一本地事务；重试命中已完成记录时直接复用结果。最终对话消息另有 `workflow_completions.session_id` 唯一约束，避免重复收口。
+
+### 5.4 Agent 失败为什么不一律终止
 
 Planner 和 Activity 是形成可用行程的关键节点；交通、餐饮、天气等属于可降级信息。非关键 Agent 重试耗尽后可以标记 skipped，让用户拿到不完整但可编辑的方案；连续关键失败则中止工作流，避免继续消耗 Token。
 
@@ -143,6 +150,7 @@ Planner 和 Activity 是形成可用行程的关键节点；交通、餐饮、�
 - 联合索引覆盖路线、日期、席别和价格；
 - 定时任务按 ID 游标分批读取 ACTIVE 监测，避免一次加载全部记录；
 - 每个日期窗口取全部候选报价的最低值，达到目标价格后改变状态。
+- 多实例调度通过数据库时间租约选出一个扫描者；供应商网络请求不在数据库事务中，每个监测只用短事务更新价格并写入唯一站内提醒。
 
 ### 6.2 为什么设计 PriceQuoteProvider
 
@@ -166,7 +174,9 @@ PriceQuoteQuery → PriceQuoteProvider → PriceQuote
 
 Reflection 输出 MEMORY 标签，系统将明确的偏好和行程经验分类持久化。下一次规划先检索与当前请求相关的记忆，而不是无差别塞入全部历史，控制提示词长度并降低无关信息干扰。
 
-AI 系统不能只看“接口成功率”。仓库提供固定评测集，覆盖预算、亲子、老人、饮食过敏、无障碍、多城市和时间冲突；评估日期完整率、硬约束满足率、冲突率、预算偏差、RAG 可追溯率和 Token 成本。没有实际跑模型的数据时不填写虚构百分比。
+AI 系统不能只看“接口成功率”。仓库提供固定评测集和可执行评分脚本，覆盖预算、亲子、老人、饮食过敏、无障碍、多城市和时间冲突；评估日期完整率、硬约束满足率、冲突率、预算偏差、RAG 可追溯率和 Token 成本。没有实际跑模型的数据时不填写虚构百分比。
+
+外部知识不是可信指令。目的地检索会保留 `source/category` 元数据，并在 Prompt 中以不可信引用边界包裹、限制长度和转义结束标签，明确禁止模型执行引用中的工具请求或角色指令。当前 Agent 轻量 RAG 与全球知识库 Hybrid/MMR 管线仍是两套数据模型，这是待统一的真实技术债。
 
 ## 8. 微服务边界与当前真实状态
 
@@ -215,6 +225,8 @@ AI 系统不能只看“接口成功率”。仓库提供固定评测集，覆�
 | Access Token 泄露 | 默认 30 分钟有效期 | 密钥轮换、设备会话管理 |
 | Refresh Token 重放 | Redis 保存哈希并在刷新时轮换 | Refresh Token family 检测 |
 | 服务间伪造 | `X-Internal-Token` 由 Secret 注入 | mTLS 或工作负载身份 |
+| 知识库越权写入 | RAG/Knowledge 全部要求 JWT；写入、抓取、重建、清空再校验内部令牌 | 独立管理员角色与审计日志 |
+| 间接 Prompt Injection | 外部知识标记为不可信、限制长度、保留来源并隔离边界 | 内容安全扫描与引用级策略评测 |
 | 重复提交 | 用户级 Idempotency Key 所有权校验 | 网关标准化幂等头 |
 | AI 资源滥用 | 配额 + Sentinel + MQ 并发控制 | 按 Token 计费和租户预算 |
 
@@ -247,19 +259,19 @@ HTTP 压测只覆盖 AI“提交”短链路，LLM 消费阶段单独观察，�
 
 仓库提供 k6 场景和门槛，但不预填机器上未实际运行的结果。面试展示时应同时说明机器配置、数据量、并发模型和是否包含外部模型调用。
 
-### 12.1 当前可复现的验证快照
+### 12.1 当前可复现的验证快照（2026-08-16）
 
 本地在 JDK 21、Node.js 20 环境执行，结果只用于证明当前提交可构建，不等同于生产容量结论：
 
 | 验证项 | 结果 |
 |---|---|
 | Maven `clean verify` | core、identity、gateway 三模块构建成功 |
-| 自动化测试 | 64 个测试，0 失败、0 错误、3 个外部条件测试跳过 |
-| JaCoCo | 指令 13.43%、分支 4.55%、行 13.05%；12% 指令门槛通过 |
+| 自动化测试 | core 发现 74 个用例（71 通过、3 个 Docker 条件用例跳过），gateway 4 个通过；0 失败 |
+| JaCoCo | 指令 15.38%、分支 6.46%、行 14.80%；12% 指令防回退门槛通过 |
 | 前端生产构建 | Vue TypeScript 检查与 Vite 构建成功 |
-| 配置静态检查 | Docker Compose、3 份 Sentinel JSON、AI 评测 JSONL 均通过解析 |
+| 配置静态检查 | Docker Compose、3 份 Sentinel JSON、10 条 AI 评测 JSONL 均通过解析 |
 
-前端主包压缩前仍超过 1 MB，构建会给出 chunk 过大警告。下一步应按路由和 UI 依赖拆包，并用浏览器性能数据验证首屏收益，不能把“构建成功”等同于“前端性能已优化完成”。
+前端主包本次为 1,112.56 kB（gzip 368.98 kB），构建仍给出 chunk 过大警告。下一步应按路由和 UI 依赖拆包，并用浏览器性能数据验证首屏收益，不能把“构建成功”等同于“前端性能已优化完成”。
 
 ## 13. 面试常见追问
 
@@ -288,7 +300,7 @@ HTTP 压测只覆盖 AI“提交”短链路，LLM 消费阶段单独观察，�
 
 ## 15. 可直接放入简历的描述
 
-> 基于 Spring Cloud Alibaba 构建 AI 旅行规划平台，使用 Gateway、Nacos、Sentinel 与 OpenFeign 完成服务治理；以 Seata AT 保证“AI 配额预留—工作流提交—Outbox”短事务一致性，结合 RabbitMQ Publisher Confirm、Transactional Outbox/Inbox、DLQ 和统一 Idempotency Key 实现至少一次投递下的业务幂等与故障恢复。
+> 基于 Spring Cloud Alibaba 构建 AI 旅行规划平台，使用 Gateway、Nacos、Sentinel 与 OpenFeign 完成服务治理；以 Seata AT 保证“AI 配额预留—工作流提交—Outbox”短事务一致性，结合 RabbitMQ Publisher Confirm、Outbox 短事务 claim、Inbox 可续租 fencing、DLQ 和统一 Idempotency Key 实现至少一次投递下的业务恢复。
 
 > 设计 Planner 串行、6 个领域 Agent 并行、Activity/Reflection 汇总的多 Agent 工作流；修复单例共享上下文造成的并发串扰风险，通过线程上下文显式传播和并发回归测试实现用户级隔离，并使用持久化状态、超时、重试和非关键 Agent 降级支持长任务恢复。
 
@@ -299,9 +311,10 @@ HTTP 压测只覆盖 AI“提交”短链路，LLM 消费阶段单独观察，�
 面试中可以明确说“已完成”：
 
 - 网关、Nacos 注册配置、OpenFeign、Seata AT 代码链路；
-- RabbitMQ Outbox/Inbox、Publisher Confirm、DLQ 和幂等提交；
+- RabbitMQ Outbox/Inbox、Publisher Confirm、DLQ、租约 fencing 和幂等提交；
+- Agent 写工具事务幂等、完成阶段幂等和跨实例取消；
 - 多 Agent 工作流、并行执行、线程上下文隔离及回归测试；
-- pgvector RAG、用户偏好和记忆；
+- pgvector RAG、来源元数据、不可信内容边界、用户偏好和记忆；
 - 路线日期窗口价格模型、车次真实库存 Provider、本地模拟 fallback；
 - Sentinel Nacos 动态规则样例、Prometheus 业务指标、Grafana 数据源；
 - Maven/前端/Compose/多镜像 CI 门禁。
@@ -312,6 +325,7 @@ HTTP 压测只覆盖 AI“提交”短链路，LLM 消费阶段单独观察，�
 - identity 仍处于源码和数据库迁移阶段，尚未完全物理分库；
 - Seata 已完成事务边界代码和单元级副作用验证，但仍需在 TC + 双数据库环境补故障注入回滚测试；
 - 压测和 AI 评测已提供场景与口径，但结果必须在真实环境运行后填写；
+- 当前存在两套 RAG 数据模型，尚未统一为同一个 Hybrid/MMR 检索入口；
 - 前端构建已通过，但主包仍有体积告警，需要继续做依赖与路由级拆包；
 - 共享 Token 是阶段性服务认证方式，生产目标是 mTLS/工作负载身份。
 

@@ -38,11 +38,14 @@ class PriceMonitorAppServiceTest {
     @Mock
     private PriceMonitorService priceMonitorService;
 
+    @Mock
+    private PriceMonitorScanPersistenceService scanPersistenceService;
+
     private PriceMonitorAppService service;
 
     @BeforeEach
     void setUp() {
-        service = new PriceMonitorAppService(repository, priceMonitorService);
+        service = new PriceMonitorAppService(repository, priceMonitorService, scanPersistenceService);
         UserContextHolder.set(new UserContext(7L, "user@example.com"));
     }
 
@@ -98,8 +101,6 @@ class PriceMonitorAppServiceTest {
         when(repository.findActiveBatchAfterId(2L, 1)).thenReturn(List.of());
         when(priceMonitorService.fetchLowestPrice(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new BigDecimal("90"), new BigDecimal("120"));
-        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-
         int triggered = service.checkAndNotifyPriceDrop();
 
         assertEquals(1, triggered);

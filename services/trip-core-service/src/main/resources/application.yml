@@ -102,7 +102,9 @@ jwt:
 
 app:
   auth:
-    permit-paths: /auth/**,/internal/**,/ai/smoke,/ai/tool-smoke,/actuator/health,/actuator/info,/actuator/prometheus,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html,/ws/**,/error,/xiaohongshu/**,/rag/**,/shared/**,/knowledge/**
+    # 仅保留认证、内部服务（接口自身校验共享密钥）、健康检查、API 文档、WebSocket 握手和分享页。
+    # AI 冒烟测试、RAG、知识库与外部内容搜索均要求登录，避免昂贵调用和管理操作暴露公网。
+    permit-paths: /auth/**,/internal/**,/actuator/health,/actuator/info,/actuator/prometheus,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html,/ws/**,/error,/shared/**
 
 seata:
   # local/单体模式不依赖 TC；cloud profile 才启用全局事务。
@@ -121,16 +123,27 @@ trip:
   ai:
     quota:
       initial: ${AI_INITIAL_QUOTA:20}
+  rate-limit:
+    default-capacity: ${RATE_LIMIT_DEFAULT_CAPACITY:200}
+    default-refill-per-minute: ${RATE_LIMIT_DEFAULT_REFILL_PER_MINUTE:200}
+    ai-capacity: ${RATE_LIMIT_AI_CAPACITY:30}
+    ai-refill-per-minute: ${RATE_LIMIT_AI_REFILL_PER_MINUTE:30}
   scheduling:
     enabled: ${SCHEDULING_ENABLED:true}
   messaging:
+    result-fanout:
+      # 多实例部署在 cloud/prod profile 开启；本地关闭以允许 Redis 缺席时启动。
+      enabled: false
     outbox:
       enabled: true
       poll-interval-ms: 1000
       batch-size: 20
       max-attempts: 8
+      claim-timeout-seconds: 300
     inbox:
       max-attempts: 3
+      lease-seconds: 120
+      heartbeat-seconds: 30
   price:
     # local 默认允许模拟报价；生产环境必须关闭并接入 PriceQuoteProvider 实现。
     simulation-enabled: ${PRICE_SIMULATION_ENABLED:true}

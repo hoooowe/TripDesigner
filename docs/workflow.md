@@ -81,7 +81,10 @@ AgentContext
 1. **向量化**: 用户偏好、旅行记忆、目的地知识被转换为向量存储
 2. **语义检索**: 生成行程时，检索 Top-K 相关内容注入提示词
 3. **Redis 缓存**: 检索结果缓存 1 小时，减少重复计算
-4. **解决问题**: 解决长 Prompt 和 LLM 幻觉问题
+4. **来源保留**: 目的地知识将 `source/category` 元数据带入 Prompt，支持后续引用展示
+5. **不可信边界**: 外部内容以 `<untrusted_destination_knowledge>` 包裹、限制单文档长度，并明确禁止执行其中指令
+
+当前仍存在两套历史 RAG 管线：Agent 记忆与目的地轻量向量库使用 `RagService`，全球知识库使用支持 Vector/Hybrid/MMR 的 `RagRetrievalService`。两者数据模型尚未统一，不能描述成单一检索平台。
 
 ## 并行执行优化
 
@@ -93,7 +96,8 @@ Planner（串行）→ [Transport, Dining, Sightseeing, Accommodation, Budget, W
 
 ### 并行执行细节
 
-- 使用 `CompletableFuture` 实现并发
+- MQ、普通同步和 SSE 三种入口共用同一 DAG 语义
+- 使用专用固定大小线程池和 `CompletableFuture` 实现并发，不占用 JVM 公共线程池
 - 每个 Agent 在独立线程中执行
 - 实时推送流式输出到前端
 - 并行阶段耗时主要由最慢的 Agent 决定；实际总耗时取决于模型延迟、重试次数和外部数据源响应
@@ -103,7 +107,7 @@ Planner（串行）→ [Transport, Dining, Sightseeing, Accommodation, Budget, W
 | 缓存项 | TTL | 缓存策略 |
 |--------|-----|----------|
 | 行程详情 | 30 分钟 | 查询时缓存，更新/删除时失效 |
-| RAG 检索结果 | 1 小时 | 语义检索时缓存，知识库更新时失效 |
+| RAG 检索结果 | 1 小时 | 语义检索时缓存；当前依赖 TTL 收敛陈旧结果，精确版本失效仍是后续项 |
 | 用户偏好摘要 | 5 分钟 | 生成时缓存，偏好变更时失效 |
 | 天气数据 | 30 分钟 | 查询时缓存，目的地+日期作为 key |
 | 刷新令牌 | 7 天 | Redis 哈希存储，支持服务端吊销 |
@@ -115,6 +119,23 @@ Planner（串行）→ [Transport, Dining, Sightseeing, Accommodation, Budget, W
 - 局部 Agent 失败不影响整体工作流（其他 Agent 继续执行）
 - 会话级状态追踪，支持异步查看执行进度
 - 工作流会话和步骤持久化到数据库
+- Agent 写工具使用 `(sessionId, agentName, toolName, canonicalArguments)` 生成幂等键；账本和业务写入处在同一本地事务
+- 完成阶段由独立事务 Bean 写入最终消息和会话状态，并通过 `workflow_completions` 防止重复完成
+- `PENDING/RUNNING → COMPLETED/FAILED/CANCELLED` 使用数据库条件状态迁移，取消与完成并发时只有一个终态能提交
+- 取消状态写入数据库，任意实例收到取消请求后，Worker 会在 Agent 边界检查并终止；MQ 将取消正常确认并发布 `CANCELLED`，不把用户取消送入 DLQ
+- 底层 LLM 请求仍属于协作式取消，已发出的 HTTP 调用不保证立刻停止
+
+## 可靠异步执行
+
+推荐入口 `POST /api/ai/workflow/generate/mq` 使用以下恢复链路：
+
+1. 提交事务写会话、幂等记录和 Outbox；
+2. Publisher 在短事务中 claim 一批事件，提交后再等待 RabbitMQ Confirm，避免网络等待期间持有数据库锁；
+3. Consumer 使用带过期时间和 fencing token 的 Inbox 租约，心跳续租，旧 Worker 不能覆盖新租约；
+4. 正在处理的重复消息进入 30 秒延迟队列，租约过期后可重新领取；
+5. cloud/prod 模式下，结果经 Redis Pub/Sub 广播到所有 core 实例；数据库轮询始终是最终恢复通道。
+
+这些机制提供“至少一次投递 + 业务幂等”，不宣称消息物理 exactly-once。超时只能停止当前等待，已经发送给外部模型的请求未必能被强制终止，因此副作用必须依赖工具账本兜底。
 
 ## 系统工具
 

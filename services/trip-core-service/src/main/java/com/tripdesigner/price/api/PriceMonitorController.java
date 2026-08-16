@@ -4,6 +4,8 @@ import com.tripdesigner.common.response.Result;
 import com.tripdesigner.price.api.dto.CreateMonitorRequest;
 import com.tripdesigner.price.api.vo.PriceMonitorVo;
 import com.tripdesigner.price.api.vo.TrainTicketInfoVo;
+import com.tripdesigner.price.api.vo.PriceAlertVo;
+import com.tripdesigner.price.application.PriceAlertService;
 import com.tripdesigner.price.application.PriceMonitorAppService;
 import com.tripdesigner.price.application.PriceMonitorService;
 import com.tripdesigner.price.domain.TicketClass;
@@ -34,6 +36,13 @@ public class PriceMonitorController {
 
     private final PriceMonitorAppService priceMonitorAppService;
     private final PriceMonitorService priceMonitorService;
+    private final PriceAlertService priceAlertService;
+
+    /** 查询当前用户最近 100 条持久化价格提醒。 */
+    @GetMapping("/alerts")
+    public Result<List<PriceAlertVo>> alerts() {
+        return Result.success(priceAlertService.listMine());
+    }
 
     /** 列出当前用户的价格监测 */
     @GetMapping

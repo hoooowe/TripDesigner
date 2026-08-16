@@ -1,12 +1,14 @@
 package com.tripdesigner.price.application;
 
 import com.tripdesigner.common.observability.BusinessMetrics;
+import com.tripdesigner.common.scheduling.DistributedJobLeaseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.UUID;
 
 /**
  * 价格监测定时任务。
@@ -22,6 +24,10 @@ public class PriceMonitorScheduler {
 
     private final PriceMonitorAppService priceMonitorAppService;
     private final BusinessMetrics businessMetrics;
+    private final DistributedJobLeaseService jobLeaseService;
+    private final String ownerId = UUID.randomUUID().toString();
+
+    private static final String JOB_NAME = "price-monitor-hourly";
 
     /**
      * 每小时执行一次价格检查与通知。
@@ -29,6 +35,10 @@ public class PriceMonitorScheduler {
      */
     @Scheduled(fixedRate = 3_600_000L)
     public void runHourlyCheck() {
+        if (!jobLeaseService.tryAcquire(JOB_NAME, ownerId, 3_900)) {
+            log.debug("[PriceMonitorScheduler] Another instance owns the hourly scan lease");
+            return;
+        }
         long startedAt = System.nanoTime();
         try {
             int triggered = priceMonitorAppService.checkAndNotifyPriceDrop();
@@ -39,6 +49,8 @@ public class PriceMonitorScheduler {
             businessMetrics.recordPriceMonitorScan(
                     Duration.ofNanos(System.nanoTime() - startedAt), 0);
             log.error("[PriceMonitorScheduler] Hourly check failed: {}", e.getMessage(), e);
+        } finally {
+            jobLeaseService.release(JOB_NAME, ownerId);
         }
     }
 }

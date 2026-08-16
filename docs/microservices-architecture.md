@@ -19,6 +19,8 @@ Trip Designer 从单体 Spring Boot 应用迁移到 Spring Cloud Alibaba。改�
 - OpenFeign 服务间调用、LoadBalancer 与 Sentinel fallback；
 - Seata AT 全局事务；
 - RabbitMQ Transactional Outbox、Consumer Inbox、Publisher Confirm 与 DLQ；
+- Outbox 短事务 claim、Inbox 可续租 fencing token、Agent 工具与工作流完成幂等；
+- Redis Pub/Sub 跨实例 WebSocket 结果扇出，以及数据库租约保护的价格扫描；
 - local/cloud 双运行模式；
 - Docker Compose 微服务编排；
 - 网关请求 ID 生成与端到端透传。
@@ -43,6 +45,8 @@ flowchart LR
     C --> R
     C --> O[("Outbox / Inbox")]
     O --> Q["RabbitMQ + DLQ"]
+    Q -->|"结果事件"| C
+    C -->|"Redis Pub/Sub 广播"| R
     C --> L["LLM / Embedding"]
 ```
 
@@ -145,9 +149,10 @@ sequenceDiagram
     C-->>U: requestId/sessionId/quotaRemaining
     O->>MQ: 发布任务并等待 Publisher Confirm
     MQ->>W: 至少一次投递
-    W->>DB: Inbox claim
+    W->>DB: Inbox 租约 claim + fencing token
     W->>W: 执行多 Agent 工作流
-    W->>DB: Inbox COMPLETED
+    W->>DB: 工具幂等写入 + 完成事务
+    W->>DB: Inbox COMPLETED（token 条件更新）
     W-->>MQ: ACK
 ```
 
@@ -160,7 +165,13 @@ sequenceDiagram
 3. Publisher Confirm 成功后才标记 `PUBLISHED`，失败按指数退避重试，超过上限标记 `DEAD`；
 4. Broker 确认后、Outbox 状态提交前宕机会形成重复投递，Consumer Inbox 负责去重；
 5. 消费失败使用 reject/no-requeue 进入 `workflow.dlq`，排查后可人工或运维程序重放；
-6. 系统提供的是至少一次投递加业务幂等，不承诺物理上的“恰好一次”消息。
+6. Publisher claim 在短事务提交后才发送网络请求；claim token 防止超时后的旧 Publisher 覆盖新状态；
+7. Inbox 使用心跳续租和 fencing token，Worker 崩溃后可恢复，旧 Worker 的回写会被拒绝；
+8. Agent 写工具和最终完成阶段分别由唯一账本保证业务副作用幂等；
+9. cloud/prod 中 Rabbit 结果由一个实例消费后经 Redis Pub/Sub 广播到所有实例，轮询仍是可靠兜底；
+10. 系统提供的是至少一次投递加业务幂等，不承诺物理上的“恰好一次”消息。
+
+取消是持久化的协作式取消：任何 core 实例都能以条件状态迁移把活跃会话标为 `CANCELLED`，Worker 在 Agent 边界读取数据库状态，完成事务也只允许活跃态提交，因此并发取消与完成不会互相覆盖。MQ Consumer 将用户取消作为正常终态确认并发布 `CANCELLED`，不进入失败 DLQ。已经发出的 LLM HTTP 请求未必能被底层强制终止，因此工具幂等账本仍是超时与取消场景的最后防线。
 
 ## 8. 数据与事务策略
 

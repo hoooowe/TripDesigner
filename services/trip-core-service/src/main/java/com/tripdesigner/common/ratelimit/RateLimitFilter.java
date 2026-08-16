@@ -37,7 +37,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String key = resolveKey(request);
         boolean allowed;
 
-        // AI 工作流接口使用更严格的限流（每分钟 5 次）
+        // AI 工作流接口使用独立的、更严格的限流桶（默认每分钟 30 次，可配置）
         if (request.getRequestURI().startsWith("/ai/workflow/")) {
             allowed = rateLimiter.tryConsumeAi(key);
         } else {
@@ -58,12 +58,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (ctx != null && ctx.userId() != null) {
             return "user:" + ctx.userId();
         }
-        // 匿名用户按 IP 限流
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip == null || ip.isBlank()) {
-            ip = request.getRemoteAddr();
-        }
-        return "ip:" + ip;
+        // 匿名用户使用 TCP 对端地址；不直接信任可由客户端伪造的 X-Forwarded-For。
+        // 生产入口应由网关先完成全局限流，核心服务只承担第二层保护。
+        return "ip:" + request.getRemoteAddr();
     }
 
     private void writeRateLimitExceeded(HttpServletResponse response) throws IOException {

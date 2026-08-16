@@ -82,5 +82,6 @@ inter/*
 inter/evaluation/*
 !inter/evaluation/README.md
 !inter/evaluation/ai-trip-eval-dataset.jsonl
+!inter/evaluation/evaluate_ai_trip.py
 
 .github/

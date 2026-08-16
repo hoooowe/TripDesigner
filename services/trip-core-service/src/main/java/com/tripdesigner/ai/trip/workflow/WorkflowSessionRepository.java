@@ -17,7 +17,9 @@ public interface WorkflowSessionRepository {
     WorkflowSession save(WorkflowSession session);
     Optional<WorkflowSession> findById(Long id);
     Optional<WorkflowSession> findLatestActiveByUserId(Long userId);
-    void updateStatus(Long id, WorkflowStatus status, String errorMessage);
-    void complete(Long id, Instant completedAt);
+    /** 仅允许活跃态（PENDING/RUNNING）进入终态，返回是否成功获得状态迁移权。 */
+    boolean updateStatus(Long id, WorkflowStatus status, String errorMessage);
+    /** 仅允许活跃态完成，避免与取消/失败并发时覆盖既有终态。 */
+    boolean complete(Long id, Instant completedAt);
     void deleteByConversationId(Long conversationId);
 }

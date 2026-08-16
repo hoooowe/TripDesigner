@@ -1,6 +1,7 @@
 package com.tripdesigner.common.mq;
 
 import com.tripdesigner.ai.trip.agent.WorkflowEngine;
+import com.tripdesigner.ai.trip.workflow.WorkflowStatus;
 import com.tripdesigner.common.observability.BusinessMetrics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,8 @@ class WorkflowConsumerTest {
     @Test
     void duplicateMessage_isAcknowledgedWithoutExecutingWorkflow() {
         WorkflowTaskMessage task = task();
-        when(inboxService.claim("msg-1")).thenReturn(false);
+        when(inboxService.claim("msg-1")).thenReturn(
+                new WorkflowInboxService.ClaimResult(WorkflowInboxService.ClaimOutcome.DUPLICATE, null));
 
         consumer.handleWorkflowTask(task);
 
@@ -42,29 +44,63 @@ class WorkflowConsumerTest {
     @Test
     void successfulMessage_isCompletedInInbox() {
         WorkflowTaskMessage task = task();
-        when(inboxService.claim("msg-1")).thenReturn(true);
+        when(inboxService.claim("msg-1")).thenReturn(
+                new WorkflowInboxService.ClaimResult(WorkflowInboxService.ClaimOutcome.CLAIMED, "token-1"));
+        when(inboxService.complete("msg-1", "token-1")).thenReturn(true);
         when(workflowEngine.executeWithExistingSession(7L, "user@example.com", 201L, 101L, "prompt"))
                 .thenReturn(new WorkflowEngine.WorkflowResult(101L, 201L, null));
 
         consumer.handleWorkflowTask(task);
 
-        verify(inboxService).complete("msg-1");
-        verify(inboxService, never()).fail(any(), any());
+        verify(inboxService).complete("msg-1", "token-1");
+        verify(inboxService, never()).fail(any(), any(), any());
         verify(producer).sendWorkflowResult(any(WorkflowResultMessage.class));
     }
 
     @Test
     void failedMessage_isMarkedFailedAndRejectedToDlq() {
         WorkflowTaskMessage task = task();
-        when(inboxService.claim("msg-1")).thenReturn(true);
+        when(inboxService.claim("msg-1")).thenReturn(
+                new WorkflowInboxService.ClaimResult(WorkflowInboxService.ClaimOutcome.CLAIMED, "token-1"));
         when(workflowEngine.executeWithExistingSession(any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("LLM failed"));
+        when(inboxService.fail("msg-1", "token-1", "LLM failed")).thenReturn(true);
 
         assertThrows(AmqpRejectAndDontRequeueException.class,
                 () -> consumer.handleWorkflowTask(task));
 
-        verify(inboxService).fail("msg-1", "LLM failed");
+        verify(inboxService).fail("msg-1", "token-1", "LLM failed");
         verify(producer).sendWorkflowResult(any(WorkflowResultMessage.class));
+    }
+
+    @Test
+    void cancelledWorkflow_isAcknowledgedWithoutDeadLettering() {
+        WorkflowTaskMessage task = task();
+        when(inboxService.claim("msg-1")).thenReturn(
+                new WorkflowInboxService.ClaimResult(WorkflowInboxService.ClaimOutcome.CLAIMED, "token-1"));
+        when(workflowEngine.executeWithExistingSession(any(), any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("cancelled"));
+        when(workflowEngine.isCancelled(101L)).thenReturn(true);
+        when(inboxService.complete("msg-1", "token-1")).thenReturn(true);
+
+        consumer.handleWorkflowTask(task);
+
+        verify(inboxService).complete("msg-1", "token-1");
+        verify(inboxService, never()).fail(any(), any(), any());
+        verify(producer).sendWorkflowResult(argThat(result ->
+                WorkflowStatus.CANCELLED.name().equals(result.getStatus())));
+    }
+
+    @Test
+    void busyMessage_isDeferredWithoutStartingAnotherWorkflow() throws Exception {
+        WorkflowTaskMessage task = task();
+        when(inboxService.claim("msg-1")).thenReturn(
+                new WorkflowInboxService.ClaimResult(WorkflowInboxService.ClaimOutcome.BUSY, null));
+
+        consumer.handleWorkflowTask(task);
+
+        verify(producer).sendWorkflowRetryReliably(task);
+        verifyNoInteractions(workflowEngine);
     }
 
     private WorkflowTaskMessage task() {

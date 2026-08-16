@@ -35,6 +35,11 @@ public class RabbitMQConfig {
     public static final String WORKFLOW_DLQ = "workflow.dlq";
     public static final String WORKFLOW_DLQ_ROUTING_KEY = "workflow.task.dead";
 
+    // Inbox 正在被其他 Worker 租用时，先进入延迟队列，避免忙等重入主队列。
+    public static final String WORKFLOW_RETRY_EXCHANGE = "workflow.retry.exchange";
+    public static final String WORKFLOW_RETRY_QUEUE = "workflow.retry.queue";
+    public static final String WORKFLOW_RETRY_ROUTING_KEY = "workflow.task.retry";
+
     // ========== 结果通知（Consumer → WebSocket） ==========
     public static final String WORKFLOW_RESULT_EXCHANGE = "workflow.result.exchange";
     public static final String WORKFLOW_RESULT_QUEUE = "workflow.result.queue";
@@ -84,6 +89,27 @@ public class RabbitMQConfig {
         return BindingBuilder.bind(workflowDlq())
                 .to(workflowDlx())
                 .with(WORKFLOW_DLQ_ROUTING_KEY);
+    }
+
+    @Bean
+    public DirectExchange workflowRetryExchange() {
+        return new DirectExchange(WORKFLOW_RETRY_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public Queue workflowRetryQueue() {
+        return QueueBuilder.durable(WORKFLOW_RETRY_QUEUE)
+                .ttl(30_000)
+                .deadLetterExchange(WORKFLOW_EXCHANGE)
+                .deadLetterRoutingKey(WORKFLOW_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Binding workflowRetryBinding() {
+        return BindingBuilder.bind(workflowRetryQueue())
+                .to(workflowRetryExchange())
+                .with(WORKFLOW_RETRY_ROUTING_KEY);
     }
 
     // ========== 结果通知拓扑 ==========

@@ -201,13 +201,14 @@ mybatis-plus:
 ./mvnw -B -ntp verify
 ```
 
-`verify` 还会生成 JaCoCo 报告并检查覆盖率。当前以项目实测覆盖率建立 10% 基线，后续新增测试时只允许上调，不能降低。
+`verify` 还会生成 JaCoCo 报告并检查覆盖率。当前以项目实测覆盖率建立 12% 指令覆盖率基线，后续新增测试时应优先覆盖高风险路径并逐步上调。
 
 ### 冒烟测试
 
 ```bash
 # AI 模型冒烟测试
-curl "http://localhost:8080/api/ai/smoke?prompt=hello"
+curl -H "Authorization: Bearer <access-token>" \
+  "http://localhost:8080/api/ai/smoke?prompt=hello"
 ```
 
 ## 部署

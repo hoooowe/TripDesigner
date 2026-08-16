@@ -31,6 +31,10 @@
 | V7 | 为配额预留补充剩余额度快照 |
 | V8 | 将价格监测从固定时刻改为路线与出行日期范围 |
 | V9 | 修正车次库存字段映射，增加开行日期、耗时、车型及路线日期价格索引 |
+| V10 | 增加 Outbox claim token、Inbox 处理租约及陈旧任务恢复索引 |
+| V11 | 增加 Agent 写工具事务幂等账本 `ai_tool_executions` |
+| V12 | 增加分布式定时任务租约和持久化价格提醒 |
+| V13 | 为 Inbox 增加 fencing token，并增加工作流完成幂等表 |
 
 已经在任何环境执行过的迁移文件不得修改，否则 Flyway 会因 checksum mismatch 拒绝启动。结构变更必须新增更高版本迁移；只有确认数据库结构与本地脚本完全一致时，才可对目标环境执行 `flyway repair`。
 
@@ -172,11 +176,19 @@
 
 ### mq_outbox — 待发布事件
 
-业务事务内写入序列化后的工作流任务。发布器使用 `FOR UPDATE SKIP LOCKED` 支持多实例并发，RabbitMQ Publisher Confirm 成功后转为 `PUBLISHED`；失败事件按退避策略重试，最终转为 `DEAD` 供告警和人工处理。
+业务事务内写入序列化后的工作流任务。发布器只在短事务内使用 `FOR UPDATE SKIP LOCKED` claim 事件并写入 `claim_token`，事务提交后才执行 RabbitMQ 网络发送；Confirm 成功或失败通过 token 条件更新，陈旧 Worker 不能覆盖新 claim。失败事件按退避策略重试，最终转为 `DEAD`。
 
 ### mq_inbox — 消费幂等
 
-以消息 ID 为主键记录 `PROCESSING/COMPLETED/FAILED` 状态。RabbitMQ 重复投递时，已完成消息不会再次执行昂贵的 LLM 工作流。消费失败的消息被拒绝并进入死信队列。
+以消息 ID 为主键记录 `PROCESSING/COMPLETED/FAILED` 状态。`processing_deadline` 与 `claim_token` 组成可续租且有 fencing 的处理权：进程崩溃后租约到期可重领，旧 Worker 的心跳、完成或失败回写会被拒绝。正在租用的重复消息进入延迟队列，已完成消息直接跳过。
+
+### ai_tool_executions / workflow_completions — AI 副作用幂等
+
+`ai_tool_executions` 以工作流、Agent、工具名和规范化参数的 SHA-256 为唯一键，工具账本与行程业务写入在同一本地事务完成。`workflow_completions` 以 `session_id` 为主键，保证最终对话消息和完成状态只提交一次；会话终态更新只接受 `PENDING/RUNNING`，避免取消、失败和完成并发互相覆盖。
+
+### distributed_job_locks / price_alerts — 调度与提醒
+
+`distributed_job_locks` 使用数据库时间维护任务租约，避免多个 core 实例同时执行价格扫描。`price_alerts` 按 `monitor_id` 唯一，和触发后的监测状态在单条短事务内落库；用户可通过价格提醒 API 查询最近记录。
 
 ### undo_log — Seata AT 回滚日志
 

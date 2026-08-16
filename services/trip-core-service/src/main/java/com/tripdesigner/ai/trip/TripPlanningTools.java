@@ -20,6 +20,8 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Spring AI @Tool component for trip planning.
@@ -30,14 +32,19 @@ import java.util.List;
 @Component
 public class TripPlanningTools {
 
+    private static final Pattern CREATED_TRIP_ID = Pattern.compile("Trip created: ID=(\\d+)");
+
     private final TripAppService tripAppService;
     private final ObjectMapper objectMapper;
+    private final ToolExecutionService toolExecutionService;
     private WorkflowEngine workflowEngine;
 
     public TripPlanningTools(TripAppService tripAppService, ObjectMapper objectMapper,
+                             ToolExecutionService toolExecutionService,
                              @Lazy WorkflowEngine workflowEngine) {
         this.tripAppService = tripAppService;
         this.objectMapper = objectMapper;
+        this.toolExecutionService = toolExecutionService;
         this.workflowEngine = workflowEngine;
     }
 
@@ -66,13 +73,22 @@ public class TripPlanningTools {
     public String createTrip(String title, String destinationName, LocalDate startDate, LocalDate endDate,
                               Integer budget, String description) {
         try {
-            TripVo trip = tripAppService.createForUser(
-                    userId(), title, description, destinationName, startDate, endDate, budget);
-            workflowEngine.setGeneratedTripId(trip.getId());
-            log.info("[TripPlanningTools] Trip created: id={}, title='{}'", trip.getId(), trip.getTitle());
-            return String.format("Trip created: ID=%d, title='%s', destination='%s', dates=%s~%s",
-                    trip.getId(), trip.getTitle(), trip.getDestinationName(),
-                    trip.getStartDate(), trip.getEndDate());
+            String result = toolExecutionService.execute("createTrip",
+                    canonical(title, destinationName, startDate, endDate, budget, description), () -> {
+                        TripVo trip = tripAppService.createForUser(
+                                userId(), title, description, destinationName, startDate, endDate, budget);
+                        workflowEngine.setGeneratedTripId(trip.getId());
+                        log.info("[TripPlanningTools] Trip created: id={}, title='{}'", trip.getId(), trip.getTitle());
+                        return String.format("Trip created: ID=%d, title='%s', destination='%s', dates=%s~%s",
+                                trip.getId(), trip.getTitle(), trip.getDestinationName(),
+                                trip.getStartDate(), trip.getEndDate());
+                    });
+            // 幂等命中时业务动作不会再次执行，仍需从账本结果恢复工作流上下文中的 tripId。
+            Matcher matcher = CREATED_TRIP_ID.matcher(result);
+            if (matcher.find()) {
+                workflowEngine.setGeneratedTripId(Long.parseLong(matcher.group(1)));
+            }
+            return result;
         } catch (Exception e) {
             log.error("[TripPlanningTools] Failed to create trip", e);
             return "Error creating trip: " + e.getMessage();
@@ -87,10 +103,13 @@ public class TripPlanningTools {
     public String addTripDay(Long tripId, Integer dayNumber, LocalDate date,
                               String title, String description) {
         try {
-            TripDayVo day = tripAppService.findOrCreateDayForTrip(
-                    tripId, userId(), dayNumber, date, title, description);
-            return String.format("Trip day: ID=%d, day=%d, title='%s', date=%s",
-                    day.getId(), day.getDayNumber(), day.getTitle(), day.getDate());
+            return toolExecutionService.execute("addTripDay",
+                    canonical(tripId, dayNumber, date, title, description), () -> {
+                        TripDayVo day = tripAppService.findOrCreateDayForTrip(
+                                tripId, userId(), dayNumber, date, title, description);
+                        return String.format("Trip day: ID=%d, day=%d, title='%s', date=%s",
+                                day.getId(), day.getDayNumber(), day.getTitle(), day.getDate());
+                    });
         } catch (Exception e) {
             log.error("[TripPlanningTools] Failed to add trip day", e);
             return "Error adding trip day: " + e.getMessage();
@@ -107,11 +126,14 @@ public class TripPlanningTools {
         try {
             LocalTime st = (startTime != null && !startTime.isBlank()) ? LocalTime.parse(startTime) : null;
             LocalTime et = (endTime != null && !endTime.isBlank()) ? LocalTime.parse(endTime) : null;
-            TripActivityVo activity = tripAppService.addActivityForDay(
-                    tripDayId, userId(), name, st, et, category, place, description);
-            return String.format("Activity added: ID=%d, name='%s', time=%s-%s, category=%s, place='%s'",
-                    activity.getId(), activity.getName(), activity.getStartTime(),
-                    activity.getEndTime(), activity.getCategory(), activity.getPlace());
+            return toolExecutionService.execute("addTripActivity",
+                    canonical(tripDayId, name, st, et, category, place, description), () -> {
+                        TripActivityVo activity = tripAppService.addActivityForDay(
+                                tripDayId, userId(), name, st, et, category, place, description);
+                        return String.format("Activity added: ID=%d, name='%s', time=%s-%s, category=%s, place='%s'",
+                                activity.getId(), activity.getName(), activity.getStartTime(),
+                                activity.getEndTime(), activity.getCategory(), activity.getPlace());
+                    });
         } catch (Exception e) {
             log.error("[TripPlanningTools] Failed to add trip activity", e);
             return "Error adding activity: " + e.getMessage();
@@ -131,11 +153,14 @@ public class TripPlanningTools {
         try {
             LocalTime st = (startTime != null && !startTime.isBlank()) ? LocalTime.parse(startTime) : null;
             LocalTime et = (endTime != null && !endTime.isBlank()) ? LocalTime.parse(endTime) : null;
-            TripActivityVo activity = tripAppService.addActivityForDayByNumber(
-                    tripId, userId(), dayNumber, name, st, et, category, place, description);
-            return String.format("Activity added: ID=%d, name='%s', day=%d, time=%s-%s, category=%s, place='%s'",
-                    activity.getId(), activity.getName(), dayNumber, activity.getStartTime(),
-                    activity.getEndTime(), activity.getCategory(), activity.getPlace());
+            return toolExecutionService.execute("addTripActivityByDayNumber",
+                    canonical(tripId, dayNumber, name, st, et, category, place, description), () -> {
+                        TripActivityVo activity = tripAppService.addActivityForDayByNumber(
+                                tripId, userId(), dayNumber, name, st, et, category, place, description);
+                        return String.format("Activity added: ID=%d, name='%s', day=%d, time=%s-%s, category=%s, place='%s'",
+                                activity.getId(), activity.getName(), dayNumber, activity.getStartTime(),
+                                activity.getEndTime(), activity.getCategory(), activity.getPlace());
+                    });
         } catch (Exception e) {
             log.error("[TripPlanningTools] Failed to add trip activity by day number", e);
             return "Error adding activity: " + e.getMessage();
@@ -154,5 +179,14 @@ public class TripPlanningTools {
             log.error("[TripPlanningTools] Failed to get/parse trip detail", e);
             return "Error getting trip detail: " + e.getMessage();
         }
+    }
+
+    private String canonical(Object... values) {
+        StringBuilder canonical = new StringBuilder();
+        for (Object value : values) {
+            String text = value == null ? "<null>" : value.getClass().getName() + ":" + value;
+            canonical.append(text.length()).append(':').append(text).append('|');
+        }
+        return canonical.toString();
     }
 }

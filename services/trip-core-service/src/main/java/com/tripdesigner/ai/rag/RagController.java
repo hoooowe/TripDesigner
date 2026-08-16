@@ -6,6 +6,12 @@ import com.tripdesigner.xiaohongshu.api.dto.XiaohongshuSearchRequest;
 import com.tripdesigner.xiaohongshu.api.vo.XiaohongshuNoteVo;
 import com.tripdesigner.xiaohongshu.api.vo.XiaohongshuSearchResponse;
 import com.tripdesigner.xiaohongshu.application.XiaohongshuService;
+import com.tripdesigner.user.api.internal.InternalRequestAuthenticator;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -25,10 +31,14 @@ public class RagController {
     private final DestinationKnowledgeService knowledgeService;
     private final XiaohongshuService xiaohongshuService;
     private final CrawlerService crawlerService;
+    private final InternalRequestAuthenticator internalRequestAuthenticator;
 
     @PostMapping("/knowledge")
     @Operation(summary = "手动添加目的地知识", description = "将一段文本作为目的地知识索引到向量库")
-    public Result<Void> addKnowledge(@RequestBody AddKnowledgeRequest request) {
+    public Result<Void> addKnowledge(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @Valid @RequestBody AddKnowledgeRequest request) {
+        internalRequestAuthenticator.verify(internalToken);
         knowledgeService.indexKnowledge(
                 request.destination(),
                 request.category(),
@@ -40,7 +50,10 @@ public class RagController {
 
     @PostMapping("/knowledge/xiaohongshu")
     @Operation(summary = "从小红书抓取并索引知识", description = "根据关键词搜索小红书帖子，将结果索引到目的地知识库")
-    public Result<Map<String, Object>> indexFromXiaohongshu(@RequestBody IndexFromXhsRequest request) {
+    public Result<Map<String, Object>> indexFromXiaohongshu(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @Valid @RequestBody IndexFromXhsRequest request) {
+        internalRequestAuthenticator.verify(internalToken);
         XiaohongshuSearchResponse response = xiaohongshuService.search(
                 XiaohongshuSearchRequest.builder()
                         .keyword(request.keyword())
@@ -67,20 +80,25 @@ public class RagController {
             @RequestParam String query,
             @RequestParam(defaultValue = "5") int topK
     ) {
-        List<String> knowledge = knowledgeService.searchKnowledge(destination, query);
+        List<String> knowledge = knowledgeService.searchKnowledge(destination, query, topK);
         return Result.success(knowledge);
     }
 
     @PostMapping("/knowledge/crawl-all")
     @Operation(summary = "手动触发全站知识抓取", description = "从所有平台抓取所有热门目的地的攻略并索引到知识库")
-    public Result<Map<String, Object>> crawlAllDestinations() {
+    public Result<Map<String, Object>> crawlAllDestinations(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken) {
+        internalRequestAuthenticator.verify(internalToken);
         Map<String, Object> result = crawlerService.crawlAllDestinations();
         return Result.success(result);
     }
 
     @PostMapping("/knowledge/crawl")
     @Operation(summary = "抓取指定目的地知识", description = "从所有平台抓取指定目的地的攻略并索引到知识库")
-    public Result<Map<String, Object>> crawlDestination(@RequestBody CrawlDestinationRequest request) {
+    public Result<Map<String, Object>> crawlDestination(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @Valid @RequestBody CrawlDestinationRequest request) {
+        internalRequestAuthenticator.verify(internalToken);
         int indexed = crawlerService.crawlDestination(request.destination(), request.limit() != null ? request.limit() : 5);
         return Result.success(Map.of(
                 "indexed", indexed,
@@ -96,7 +114,9 @@ public class RagController {
 
     @DeleteMapping("/knowledge")
     @Operation(summary = "清空目的地知识库", description = "删除所有目的地知识文档")
-    public Result<Void> clearKnowledge() {
+    public Result<Void> clearKnowledge(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken) {
+        internalRequestAuthenticator.verify(internalToken);
         knowledgeService.deleteDestinationKnowledge();
         return Result.success(null);
     }
@@ -113,19 +133,19 @@ public class RagController {
     }
 
     public record AddKnowledgeRequest(
-            String destination,
-            String category,
-            String content
+            @NotBlank @Size(max = 80) String destination,
+            @NotBlank @Size(max = 40) String category,
+            @NotBlank @Size(max = 20_000) String content
     ) {}
 
     public record IndexFromXhsRequest(
-            String destination,
-            String keyword,
-            Integer limit
+            @NotBlank @Size(max = 80) String destination,
+            @NotBlank @Size(max = 100) String keyword,
+            @Min(1) @Max(50) Integer limit
     ) {}
 
     public record CrawlDestinationRequest(
-            String destination,
-            Integer limit
+            @NotBlank @Size(max = 80) String destination,
+            @Min(1) @Max(50) Integer limit
     ) {}
 }

@@ -43,10 +43,20 @@ public class WorkflowMessageProducer {
      * Outbox 发布专用：等待 Broker Publisher Confirm，避免“调用成功但消息未落盘”。
      */
     public void sendWorkflowTaskReliably(WorkflowTaskMessage task) throws Exception {
+        sendReliably(RabbitMQConfig.WORKFLOW_EXCHANGE, RabbitMQConfig.WORKFLOW_ROUTING_KEY, task);
+    }
+
+    /** Inbox 租约尚未到期时，将重复消息延迟后重新投递。 */
+    public void sendWorkflowRetryReliably(WorkflowTaskMessage task) throws Exception {
+        sendReliably(RabbitMQConfig.WORKFLOW_RETRY_EXCHANGE,
+                RabbitMQConfig.WORKFLOW_RETRY_ROUTING_KEY, task);
+    }
+
+    private void sendReliably(String exchange, String routingKey, WorkflowTaskMessage task) throws Exception {
         CorrelationData correlation = new CorrelationData(task.getMessageId());
         rabbitTemplate.convertAndSend(
-                RabbitMQConfig.WORKFLOW_EXCHANGE,
-                RabbitMQConfig.WORKFLOW_ROUTING_KEY,
+                exchange,
+                routingKey,
                 task,
                 correlation);
 

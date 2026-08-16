@@ -9,6 +9,8 @@ import com.tripdesigner.knowledge.api.vo.CrawlResultVo;
 import com.tripdesigner.knowledge.api.vo.KnowledgeStatsVo;
 import com.tripdesigner.knowledge.application.CrawlAppService;
 import com.tripdesigner.knowledge.application.KnowledgeAppService;
+import com.tripdesigner.user.api.internal.InternalRequestAuthenticator;
+import jakarta.validation.Valid;
 import com.tripdesigner.knowledge.api.vo.CityVo;
 import com.tripdesigner.knowledge.api.vo.CountryVo;
 import com.tripdesigner.knowledge.api.vo.PoiVo;
@@ -46,6 +48,7 @@ public class KnowledgeController {
 
     private final KnowledgeAppService knowledgeAppService;
     private final CrawlAppService crawlAppService;
+    private final InternalRequestAuthenticator internalRequestAuthenticator;
 
     // ========== 数据抓取与索引 ==========
 
@@ -59,7 +62,10 @@ public class KnowledgeController {
      */
     @PostMapping("/crawl")
     @Operation(summary = "触发知识库抓取", description = "从指定数据源抓取旅行知识并索引到知识库")
-    public Result<CrawlResultVo> crawl(@RequestBody CrawlRequest request) {
+    public Result<CrawlResultVo> crawl(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @Valid @RequestBody CrawlRequest request) {
+        internalRequestAuthenticator.verify(internalToken);
         log.info("[KnowledgeController] Crawl request: source={}, query={}", request.source(), request.query());
         return Result.success(crawlAppService.crawl(request));
     }
@@ -73,7 +79,10 @@ public class KnowledgeController {
      */
     @PostMapping("/embed")
     @Operation(summary = "手动向量化内容", description = "将一段文本内容向量化并存储到知识库")
-    public Result<Void> embed(@RequestBody EmbedRequest request) {
+    public Result<Void> embed(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @Valid @RequestBody EmbedRequest request) {
+        internalRequestAuthenticator.verify(internalToken);
         log.info("[KnowledgeController] Embed request: entityType={}, entityId={}", request.entityType(), request.entityId());
         crawlAppService.embed(request);
         return Result.success();
@@ -89,7 +98,10 @@ public class KnowledgeController {
      */
     @PostMapping("/reindex")
     @Operation(summary = "重建知识库索引", description = "对指定实体或全量知识块重新分块和向量化")
-    public Result<Void> reindex(@RequestBody ReindexRequest request) {
+    public Result<Void> reindex(
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken,
+            @Valid @RequestBody ReindexRequest request) {
+        internalRequestAuthenticator.verify(internalToken);
         log.info("[KnowledgeController] Reindex request: entityType={}, entityId={}, force={}",
                 request.entityType(), request.entityId(), request.force());
         crawlAppService.reindex(request);

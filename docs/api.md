@@ -85,7 +85,7 @@
 | POST | `/ai/trip/generate/async` | 是 | 异步生成行程 |
 | POST | `/ai/trip/chat` | 是 | 与已有行程对话以优化 |
 | GET | `/ai/trip/{tripId}` | 是 | 获取生成的行程详情 |
-| GET | `/ai/smoke` | 否 | AI 模型冒烟测试 |
+| GET | `/ai/smoke` | 是 | AI 模型冒烟测试 |
 
 ## 多 Agent 工作流
 
@@ -97,7 +97,7 @@
 | POST | `/ai/workflow/generate/stream` | 是 | 通过 SSE 实时返回 Agent 进度和内容 |
 | GET | `/ai/workflow/active` | 是 | 返回当前用户最近一个 `PENDING/RUNNING` 工作流；没有时 `data` 为 `null` |
 | GET | `/ai/workflow/{sessionId}` | 是 | 查看本人工作流的会话状态和步骤详情 |
-| POST | `/ai/workflow/{sessionId}/cancel` | 是 | 取消本人在当前执行实例中运行的工作流 |
+| POST | `/ai/workflow/{sessionId}/cancel` | 是 | 取消本人的工作流；状态落库，执行实例会在步骤边界感知 |
 | GET | `/ai/workflow/trip/{tripId}` | 是 | 查询本人由工作流生成的行程详情 |
 
 ### 工作流详情
@@ -215,6 +215,7 @@ Key 允许 1–64 个字母、数字及 `.`、`_`、`:`、`-`。同一次用户�
 | POST | `/price-monitors` | 是 | 创建价格监测 |
 | GET | `/price-monitors` | 是 | 监测列表 |
 | GET | `/price-monitors/{id}` | 是 | 监测详情 |
+| GET | `/price-monitors/alerts` | 是 | 当前用户最近 100 条持久化站内价格提醒 |
 | PUT | `/price-monitors/{id}/cancel` | 是 | 停止监测 |
 | DELETE | `/price-monitors/{id}` | 是 | 删除监测 |
 | GET | `/price-monitors/trains` | 是 | 运维/调试时查询路线内的火车价格候选项，不绑定具体监测 |
@@ -237,7 +238,7 @@ Key 允许 1–64 个字母、数字及 `.`、`_`、`:`、`-`。同一次用户�
 
 `GET /price-monitors/trains` 返回的候选项包含 `serviceDate`。铁路库存中的 `serviceDate` 为 `NULL` 时表示本地每日运行模板，否则只匹配实际开行日期。
 
-当前价格监测接口会记录目标价触发状态，但尚未提供站内信或邮件等可验证的通知送达接口。
+达到目标价时，监测状态和 `price_alerts` 站内提醒在同一短事务落库；`GET /price-monitors/alerts` 可验证提醒生成。当前仍未接入邮件、短信或移动推送，也未实现已读状态更新与渠道失败重试。
 
 ## 多模态
 
@@ -249,9 +250,9 @@ Key 允许 1–64 个字母、数字及 `.`、`_`、`:`、`-`。同一次用户�
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |------|------|------|------|
-| POST | `/knowledge/crawl` | 是 | 触发数据采集 |
-| POST | `/knowledge/embed` | 是 | 手动嵌入内容 |
-| POST | `/knowledge/reindex` | 是 | 重建索引 |
+| POST | `/knowledge/crawl` | JWT + 内部令牌 | 触发数据采集 |
+| POST | `/knowledge/embed` | JWT + 内部令牌 | 手动嵌入内容 |
+| POST | `/knowledge/reindex` | JWT + 内部令牌 | 重建索引 |
 | GET | `/knowledge/search` | 是 | 知识检索（支持向量搜索、混合搜索、MMR） |
 | GET | `/knowledge/poi/{id}` | 是 | 获取 POI 详情 |
 | GET | `/knowledge/city/{id}` | 是 | 获取城市详情 |
@@ -260,6 +261,8 @@ Key 允许 1–64 个字母、数字及 `.`、`_`、`:`、`-`。同一次用户�
 | GET | `/knowledge/pois` | 是 | POI 列表（支持按城市、分类筛选） |
 | GET | `/knowledge/stats` | 是 | 知识库统计信息 |
 | GET | `/knowledge/relations/{entityType}/{entityId}` | 是 | 获取知识图谱关系 |
+
+知识库管理写操作，以及 `/rag/knowledge` 下的添加、抓取、索引和清空操作，除 Bearer Token 外还必须携带 `X-Internal-Token`。`/rag/**`、`/knowledge/**`、`/xiaohongshu/**`、`/ai/smoke` 和 `/ai/tool-smoke` 均不再匿名开放。
 
 ### 搜索参数
 

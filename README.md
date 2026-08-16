@@ -27,13 +27,13 @@ Trip Designer 是一款 AI 驱动的旅行规划工具，核心能力包括：
 | ⚡ **并行执行**       | Transport/Dining/Sightseeing/Accommodation/Budget/Weather 6 个 Agent 并行执行 |
 | 📝 **智能行程生成**    | 用户输入自然语言需求，AI 自动生成完整行程（含每日活动和预算分配）                                        |
 | 🔄 **任务恢复**       | AI 生成进度持久化，刷新或离开页面后可恢复仍在运行的工作流                                               |
-| 🔍 **RAG 语义检索**  | 使用 PostgreSQL pgvector 实现用户记忆和目的地知识的向量化存储与语义检索                            |
+| 🔍 **RAG 语义检索**  | PostgreSQL pgvector 语义检索，保留来源元数据，并将外部知识作为不可信参考数据隔离                         |
 | 💬 **对话式优化**     | 通过与 AI 多轮对话不断优化和完善行程                                                      |
 | 📋 **行程管理**      | 完整 CRUD + 分页查询 + 关键词搜索                                                    |
 | 🧠 **偏好记忆**      | AI 自动学习用户偏好，用于后续个性化推荐                                                     |
 | 🏘️ **旅行社区**     | 帖子发布与评论系统，支持点赞/收藏                                                         |
 | 👥 **旅行组队**      | 队伍创建与申请流程，目的地匹配推荐                                                         |
-| 💰 **智能价格监测**    | 按路线和日期范围监测候选车次/航班及酒店价格，通过 Provider SPI 聚合报价并追踪最低价和目标价状态                    |
+| 💰 **智能价格监测**    | 按路线和日期范围聚合候选报价，以分布式任务租约扫描并生成可查询的持久化站内价格提醒                               |
 | 💬 **AI 旅行顾问**   | 基于 RAG 的旅行顾问对话，支持流式输出                                                     |
 | 🎨 **多模态行程生成**   | 图片上传识别目的地，AI 自动生成相关行程                                                     |
 | 🌍 **全球旅行知识库**   | RAG 语义检索 + 知识图谱，支持 OSM/Wikivoyage/Wikipedia/OpenTripMap 多数据源自动采集与更新             |
@@ -59,7 +59,7 @@ Trip Designer 是一款 AI 驱动的旅行规划工具，核心能力包括：
 | Spring Security | 6.x    | 认证授权                   |
 | MyBatis Plus    | 3.5.9  | ORM 框架                 |
 | PostgreSQL      | 16     | 主数据库（JSONB + pgvector） |
-| Redis           | 7.x    | 缓存、令牌存储、限流             |
+| Redis           | 7.x    | 缓存、令牌存储、跨实例 WebSocket 结果扇出 |
 | Flyway          | 10.x   | 数据库迁移                  |
 | Prometheus / Grafana | 2.54 / 11.2 | JVM、服务与业务指标监控 |
 | JJWT            | 0.12.6 | JWT 令牌                 |
@@ -102,14 +102,14 @@ trip-gateway :8080
                  trip-identity-service
 
  Nacos（注册 + 配置）/ Sentinel（流控降级）/ Seata Server
- PostgreSQL / Redis / RabbitMQ（Outbox + Inbox + DLQ）/ pgvector / LLM
+ PostgreSQL / Redis（缓存 + Pub/Sub）/ RabbitMQ（Outbox + Inbox + DLQ）/ pgvector / LLM
 ```
 
 所有客户端只访问网关。Docker/cloud 模式通过 Nacos 使用 `lb://` 发现服务；local 模式使用固定地址，Nacos 不可用也能开发。完整设计、边界和后续拆分顺序见 [微服务架构文档](docs/microservices-architecture.md)。
 
 ### 分层架构（DDD）
 
-项目严格遵循领域驱动设计（Domain-Driven Design）的四层架构：
+项目以领域模块和 API / Application / Domain / Infrastructure 四层组织核心代码；部分迁移期模块仍有直接 JDBC 与共享依赖，边界现状见微服务架构文档：
 
 ```
 ┌───────────────────────────────────────────────┐
@@ -212,6 +212,8 @@ local 模式下身份路由暂时回落到 core-service，因此无需同时启�
 
 推荐的 AI 生成接口为 `POST /api/ai/workflow/generate/mq`。客户端应为一次用户操作生成一个 `X-Idempotency-Key`，网络重试时复用同一个值；服务会返回首次创建的工作流，不重复扣减额度或投递任务。
 
+可靠异步链路还包含：Outbox 短事务 claim（Rabbit Confirm 不占数据库事务）、Inbox 租约与 fencing token、Agent 写工具事务幂等账本、工作流完成幂等，以及 cloud/prod 模式下 Redis Pub/Sub 跨实例结果扇出。知识库与 RAG 接口要求登录，抓取、写入、重建和清空还必须携带 `X-Internal-Token`。
+
 ***
 
 ## 详细文档
@@ -223,8 +225,10 @@ local 模式下身份路由暂时回落到 core-service，因此无需同时启�
 | AI 工作流 | [docs/workflow.md](docs/workflow.md)       | 多智能体工作流设计、Agent 职责、个性化机制 |
 | 开发指南   | [docs/development.md](docs/development.md) | 开发规范、命名约定、测试、部署          |
 | 微服务架构 | [docs/microservices-architecture.md](docs/microservices-architecture.md) | 服务边界、流量、配置、数据与迁移策略 |
+| 基础设施组件说明 | [docs/infrastructure-components.md](docs/infrastructure-components.md) | Outbox、Inbox、JaCoCo、Seata、RabbitMQ、Flyway 等机制的作用与边界 |
 | 架构图 | [docs/架构图.png](docs/架构图.png) / [可编辑源文件](docs/架构图.drawio) | 当前微服务运行时拓扑与组件关系 |
 | 后续体验优化 | [docs/user-experience-review.md](docs/user-experience-review.md) | 仅保留尚未完成的用户体验优化项与验收标准 |
 | 后端面试业务深挖 | [inter/backend-business-deep-dive.md](inter/backend-business-deep-dive.md) | 业务矛盾、可靠消息、Agent 并发、价格 Provider、故障矩阵与面试讲解 |
+| AI 质量评测 | [inter/evaluation/README.md](inter/evaluation/README.md) | 固定回归集、结果格式与可执行评分脚本 |
 
 ***

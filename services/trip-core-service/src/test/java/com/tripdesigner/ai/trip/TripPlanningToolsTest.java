@@ -24,12 +24,16 @@ class TripPlanningToolsTest {
     private TripPlanningTools tools;
     private TripAppService tripService;
     private WorkflowEngine workflowEngine;
+    private ToolExecutionService toolExecutionService;
 
     @BeforeEach
     void setUp() {
         tripService = mock(TripAppService.class);
         workflowEngine = mock(WorkflowEngine.class);
-        tools = new TripPlanningTools(tripService, new ObjectMapper(), workflowEngine);
+        toolExecutionService = mock(ToolExecutionService.class);
+        when(toolExecutionService.execute(anyString(), anyString(), any()))
+                .thenAnswer(invocation -> ((java.util.function.Supplier<String>) invocation.getArgument(2)).get());
+        tools = new TripPlanningTools(tripService, new ObjectMapper(), toolExecutionService, workflowEngine);
     }
 
     @AfterEach
