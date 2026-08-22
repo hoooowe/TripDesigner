@@ -9,6 +9,7 @@ import com.tripdesigner.ai.trip.workflow.WorkflowStatus;
 import com.tripdesigner.ai.trip.workflow.WorkflowStep;
 import com.tripdesigner.ai.trip.workflow.WorkflowStepRepository;
 import com.tripdesigner.common.exception.BizException;
+import com.tripdesigner.common.security.UserContextHolder;
 import com.tripdesigner.conversation.application.ConversationAppService;
 import com.tripdesigner.memory.api.dto.PreferenceRequest;
 import com.tripdesigner.memory.api.dto.TripMemoryRequest;
@@ -24,6 +25,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -32,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,7 +47,7 @@ import static org.mockito.Mockito.*;
  * 验证核心反馈循环逻辑：
  * - Agent 成功执行
  * - Agent 失败后重试
- * - 连续失败触发熔断
+ * - 连续失败触发工作流终止阈值
  * - Memory 回路：MEMORY 标签解析并落库
  */
 @ExtendWith(MockitoExtension.class)
@@ -108,6 +111,77 @@ class WorkflowEngineTest {
         engine.executeAgents(1L, context);
 
         assertEquals("plan output", context.getShared("planner_output"));
+    }
+
+    @Test
+    void streamExecuteAgents_uses_same_step_lifecycle_and_emits_content_events() {
+        AbstractAgent planner = mock(AbstractAgent.class);
+        when(planner.getName()).thenReturn("planner");
+        when(planner.getMaxRetries()).thenReturn(1);
+        when(planner.streamExecute(any(), any())).thenAnswer(invocation -> {
+            Consumer<String> callback = invocation.getArgument(1);
+            callback.accept("plan ");
+            callback.accept("output");
+            return "plan output";
+        });
+        WorkflowEngine engine = buildEngine(planner);
+        AgentContext context = new AgentContext();
+        List<WorkflowEngine.SseMessage> events = new ArrayList<>();
+
+        engine.streamExecuteAgents(1L, context, events::add);
+
+        assertEquals("plan output", context.getShared("planner_output"));
+        assertEquals(
+                List.of("agent_start", "agent_content", "agent_content", "agent_end"),
+                events.stream().map(WorkflowEngine.SseMessage::getType).toList());
+        assertEquals("plan output", events.stream()
+                .filter(event -> "agent_content".equals(event.getType()))
+                .map(WorkflowEngine.SseMessage::getContent)
+                .reduce("", String::concat));
+    }
+
+    @Test
+    void streamExecuteAgents_emits_failed_event_after_attempts_are_exhausted() {
+        AbstractAgent planner = mock(AbstractAgent.class);
+        when(planner.getName()).thenReturn("planner");
+        when(planner.getMaxRetries()).thenReturn(1);
+        when(planner.streamExecute(any(), any()))
+                .thenThrow(new RuntimeException("LLM unavailable"));
+        WorkflowEngine engine = buildEngine(planner);
+        AgentContext context = new AgentContext();
+        List<WorkflowEngine.SseMessage> events = new ArrayList<>();
+
+        engine.streamExecuteAgents(1L, context, events::add);
+
+        assertNull(context.getShared("planner_output"));
+        assertEquals(List.of("agent_start", "agent_failed"),
+                events.stream().map(WorkflowEngine.SseMessage::getType).toList());
+        assertEquals("All 1 attempts exhausted", events.get(1).getError());
+    }
+
+    @Test
+    void executeAgents_propagates_and_restores_user_context_when_timeout_is_disabled() {
+        AbstractAgent planner = mock(AbstractAgent.class);
+        when(planner.getName()).thenReturn("planner");
+        when(planner.getMaxRetries()).thenReturn(1);
+        when(planner.execute(any())).thenAnswer(invocation -> {
+            assertNotNull(UserContextHolder.get());
+            assertEquals(7L, UserContextHolder.get().userId());
+            return "plan output";
+        });
+        com.tripdesigner.ai.trip.config.WorkflowProperties props =
+                new com.tripdesigner.ai.trip.config.WorkflowProperties();
+        props.setSkipOnFailure("");
+        props.setAgentTimeoutSeconds(0);
+        WorkflowEngine engine = buildEngine(props, planner);
+        AgentContext context = new AgentContext();
+        context.setUserId(7L);
+        context.setUserEmail("user@example.com");
+
+        engine.executeAgents(1L, context);
+
+        assertEquals("plan output", context.getShared("planner_output"));
+        assertNull(UserContextHolder.get());
     }
 
     @Test
@@ -240,6 +314,11 @@ class WorkflowEngineTest {
     private WorkflowEngine buildEngine(AbstractAgent... agents) {
         com.tripdesigner.ai.trip.config.WorkflowProperties props = new com.tripdesigner.ai.trip.config.WorkflowProperties();
         props.setSkipOnFailure("");
+        return buildEngine(props, agents);
+    }
+
+    private WorkflowEngine buildEngine(com.tripdesigner.ai.trip.config.WorkflowProperties props,
+                                       AbstractAgent... agents) {
         return new WorkflowEngine(
                 List.of(agents),
                 tripAppService,
@@ -274,7 +353,7 @@ class WorkflowEngineTest {
     private AbstractAgent stubFailingAgent(String name) {
         AbstractAgent agent = mock(AbstractAgent.class);
         when(agent.getName()).thenReturn(name);
-        when(agent.getMaxRetries()).thenReturn(3);
+        when(agent.getMaxRetries()).thenReturn(1);
         when(agent.execute(any())).thenThrow(new RuntimeException("LLM error"));
         return agent;
     }

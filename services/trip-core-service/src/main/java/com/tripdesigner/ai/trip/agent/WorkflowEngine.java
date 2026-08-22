@@ -5,6 +5,7 @@ import com.tripdesigner.ai.trip.workflow.*;
 import com.tripdesigner.ai.trip.AgentExecutionContextHolder;
 import com.tripdesigner.common.exception.BizException;
 import com.tripdesigner.common.response.ResultCode;
+import com.tripdesigner.common.security.UserContext;
 import com.tripdesigner.common.security.UserContextHolder;
 import com.tripdesigner.common.security.AgentContextHolder;
 import com.tripdesigner.conversation.api.vo.ConversationMessageVo;
@@ -27,6 +28,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -68,6 +70,9 @@ import java.util.regex.Pattern;
 @Service
 @RequiredArgsConstructor
 public class WorkflowEngine {
+
+    private static final Set<String> PARALLEL_AGENT_NAMES = Set.of(
+            "transport", "dining", "sightseeing", "accommodation", "budget", "weather");
 
     /** 解析 ReflectionAgent 输出中的 MEMORY 标签，用于自动落库偏好/记忆 */
     private static final Pattern MEMORY_PATTERN = Pattern.compile(
@@ -195,7 +200,7 @@ public class WorkflowEngine {
      * 执行流程：
      * 1. setupSession：创建对话 + 工作流会话（独立事务）
      * 2. 构建 AgentContext（含用户信息、偏好摘要、记忆摘要）
-     * 3. streamExecuteAgents：按顺序依次执行 8 个 Agent，实时推送输出
+     * 3. streamExecuteAgents：按依赖图执行 9 个 Agent，实时推送输出
      * 4. completeWorkflow：保存结果概要到对话，标记会话完成（独立事务）
      * 5. 查找并返回生成的行程详情
      *
@@ -276,7 +281,7 @@ public class WorkflowEngine {
             executeAgents(sessionId, context);
 
             // Phase 3: 保存结果，标记工作流完成（独立事务）
-            UserContextHolder.set(new com.tripdesigner.common.security.UserContext(userId, userEmail));
+            UserContextHolder.set(new UserContext(userId, userEmail));
             try {
                 assertNotCancelled(sessionId);
                 completionService.complete(sessionId, convId,
@@ -338,7 +343,7 @@ public class WorkflowEngine {
             streamExecuteAgents(sessionId, context, contentCallback);
 
             // Phase 3: 保存结果，标记工作流完成
-            UserContextHolder.set(new com.tripdesigner.common.security.UserContext(userId, userEmail));
+            UserContextHolder.set(new UserContext(userId, userEmail));
             try {
                 assertNotCancelled(sessionId);
                 completionService.complete(sessionId, convId,
@@ -403,6 +408,28 @@ public class WorkflowEngine {
      * @param context   Agent 共享上下文
      */
     protected void executeAgents(Long sessionId, AgentContext context) {
+        executeAgentGraph(sessionId, context, null);
+    }
+
+    /**
+     * Phase 2: 流式执行所有 Agent，实时推送输出。
+     * 普通入口与流式入口共享同一 DAG，只在步骤执行和事件通知上存在差异。
+     *
+     * @param sessionId       工作流会话 ID
+     * @param context         Agent 共享上下文
+     * @param contentCallback SSE 内容回调
+     */
+    protected void streamExecuteAgents(Long sessionId, AgentContext context,
+                                       Consumer<SseMessage> contentCallback) {
+        executeAgentGraph(sessionId, context, contentCallback);
+    }
+
+    /**
+     * 执行统一的 Agent DAG：Planner 串行，中间领域 Agent 并行，Activity/Reflection 串行。
+     * {@code contentCallback == null} 表示普通执行，否则同时发送 SSE 事件。
+     */
+    private void executeAgentGraph(Long sessionId, AgentContext context,
+                                   Consumer<SseMessage> contentCallback) {
         int consecutiveFailures = 0;
         List<String> agentOrder = workflowProperties.getAgentOrder();
         for (int i = 0; i < agentOrder.size(); i++) {
@@ -418,83 +445,13 @@ public class WorkflowEngine {
                 }
                 i--;
 
-                for (WorkflowStep step : executeAgentsParallel(sessionId, parallelAgents, context)) {
-                    consecutiveFailures = handleStepResult(sessionId, context, step, consecutiveFailures, null);
-                }
-                continue;
-            }
-
-            AbstractAgent agent = findAgent(agentName);
-            if (agent == null) {
-                log.warn("[WorkflowEngine] Agent not found: {}", agentName);
-                continue;
-            }
-
-            WorkflowStep step = executeAgentStep(sessionId, agent, context);
-            if (step.getStatus().equals(StepStatus.COMPLETED)) {
-                consecutiveFailures = 0;
-                // PlannerAgent 创建行程后，将 trip detail 注入共享上下文
-                if ("planner".equals(agentName)) {
-                    injectTripDetail(context);
-                }
-            } else {
-                consecutiveFailures = handleStepResult(sessionId, context, step, consecutiveFailures, null);
-            }
-        }
-    }
-
-    /**
-     * Phase 2: 流式执行所有 Agent，实时推送输出。
-     * 支持并行执行独立的中间 Agent（Transport、Dining、Sightseeing、Accommodation、Budget、Weather），
-     * 每个 Agent 的输出通过 AgentContext.sharedData 传递给后续 Agent，
-     * 每个步骤的状态变化持久化到 workflow_steps 表，
-     * 同时通过 contentCallback 实时推送每个 Agent 的流式输出。
-     *
-     * 执行顺序（并行优化）：
-     * 1. Planner（串行）→ 创建行程框架
-     * 2. Transport、Dining、Sightseeing、Accommodation、Budget、Weather（并行）→ 彼此独立
-     * 3. Activity（串行）→ 整合所有信息
-     * 4. Reflection（串行）→ 最终审查
-     *
-     * @param sessionId         工作流会话 ID
-     * @param context           Agent 共享上下文
-     * @param contentCallback   SSE 内容回调
-     */
-    protected void streamExecuteAgents(Long sessionId, AgentContext context, Consumer<SseMessage> contentCallback) {
-        int consecutiveFailures = 0;
-        List<String> agentOrder = workflowProperties.getAgentOrder();
-
-        for (int i = 0; i < agentOrder.size(); i++) {
-            String agentName = agentOrder.get(i);
-
-            assertNotCancelled(sessionId);
-
-            if (workflowProperties.isParallelExecutionEnabled() && isParallelAgent(agentName) && i < agentOrder.size() - 1 && isParallelAgent(agentOrder.get(i + 1))) {
-                List<String> parallelAgents = new ArrayList<>();
-                while (i < agentOrder.size() && isParallelAgent(agentOrder.get(i))) {
-                    parallelAgents.add(agentOrder.get(i));
-                    i++;
-                }
-                i--;
-
-                List<WorkflowStep> parallelResults = streamExecuteAgentsParallel(sessionId, parallelAgents, context, contentCallback);
-                for (WorkflowStep step : parallelResults) {
-                    String pAgentName = step.getAgentName();
-                    if (step.getStatus().equals(StepStatus.COMPLETED)) {
+                for (WorkflowStep step : executeAgentsParallel(
+                        sessionId, parallelAgents, context, contentCallback)) {
+                    if (step.getStatus() == StepStatus.COMPLETED) {
                         consecutiveFailures = 0;
                     } else {
-                        if (workflowProperties.shouldSkipOnFailure(pAgentName)) {
-                            log.warn("[WorkflowEngine] Agent {} failed but skipped (non-critical): {}", pAgentName, step.getErrorMessage());
-                            context.putShared(pAgentName + "_output", "[Skipped] " + step.getErrorMessage());
-                            contentCallback.accept(SseMessage.agentSkipped(sessionId, pAgentName, step.getErrorMessage()));
-                        } else {
-                            consecutiveFailures++;
-                            log.warn("[WorkflowEngine] Agent {} failed: {}", pAgentName, step.getErrorMessage());
-                            if (consecutiveFailures >= workflowProperties.getMaxConsecutiveFailures()) {
-                                throw new BizException(ResultCode.AI_GENERATION_FAILED,
-                                        "Workflow aborted after " + consecutiveFailures + " consecutive agent failures");
-                            }
-                        }
+                        consecutiveFailures = handleStepResult(
+                                sessionId, context, step, consecutiveFailures, contentCallback);
                     }
                 }
                 continue;
@@ -506,25 +463,16 @@ public class WorkflowEngine {
                 continue;
             }
 
-            WorkflowStep step = streamExecuteAgentStep(sessionId, agent, context, contentCallback);
-            if (step.getStatus().equals(StepStatus.COMPLETED)) {
+            WorkflowStep step = executeAgentStep(sessionId, agent, context, contentCallback);
+            if (step.getStatus() == StepStatus.COMPLETED) {
                 consecutiveFailures = 0;
+                // PlannerAgent 创建行程后，将 trip detail 注入共享上下文
                 if ("planner".equals(agentName)) {
                     injectTripDetail(context);
                 }
             } else {
-                if (workflowProperties.shouldSkipOnFailure(agentName)) {
-                    log.warn("[WorkflowEngine] Agent {} failed but skipped (non-critical): {}", agentName, step.getErrorMessage());
-                    context.putShared(agentName + "_output", "[Skipped] " + step.getErrorMessage());
-                    contentCallback.accept(SseMessage.agentSkipped(sessionId, agentName, step.getErrorMessage()));
-                    continue;
-                }
-                consecutiveFailures++;
-                log.warn("[WorkflowEngine] Agent {} failed: {}", agentName, step.getErrorMessage());
-                if (consecutiveFailures >= workflowProperties.getMaxConsecutiveFailures()) {
-                    throw new BizException(ResultCode.AI_GENERATION_FAILED,
-                            "Workflow aborted after " + consecutiveFailures + " consecutive agent failures");
-                }
+                consecutiveFailures = handleStepResult(
+                        sessionId, context, step, consecutiveFailures, contentCallback);
             }
         }
     }
@@ -533,12 +481,13 @@ public class WorkflowEngine {
      * 判断 Agent 是否可以并行执行（Transport、Dining、Sightseeing、Accommodation、Budget、Weather）
      */
     private boolean isParallelAgent(String agentName) {
-        return List.of("transport", "dining", "sightseeing", "accommodation", "budget", "weather").contains(agentName);
+        return PARALLEL_AGENT_NAMES.contains(agentName);
     }
 
-    /** 非流式入口与 SSE 入口共享同一 DAG：Planner 串行，中间专家并行，Activity/Reflection 串行。 */
+    /** 并行执行中间领域 Agent；contentCallback 为空时执行普通模式，否则执行流式模式。 */
     private List<WorkflowStep> executeAgentsParallel(Long sessionId, List<String> parallelAgents,
-                                                     AgentContext context) {
+                                                     AgentContext context,
+                                                     Consumer<SseMessage> contentCallback) {
         log.info("[WorkflowEngine] Starting parallel execution for agents: {}", parallelAgents);
         List<CompletableFuture<WorkflowStep>> futures = new ArrayList<>();
         for (String agentName : parallelAgents) {
@@ -550,7 +499,7 @@ public class WorkflowEngine {
             futures.add(CompletableFuture.supplyAsync(() -> {
                 try {
                     assertNotCancelled(sessionId);
-                    return executeAgentStep(sessionId, agent, context);
+                    return executeAgentStep(sessionId, agent, context, contentCallback);
                 } catch (Exception e) {
                     log.error("[WorkflowEngine] Parallel agent {} execution error", agentName, e);
                     return WorkflowStep.builder()
@@ -624,52 +573,6 @@ public class WorkflowEngine {
                 log.warn("[WorkflowEngine] Parallel agent result retrieval error", e.getCause());
             }
         }
-        return results;
-    }
-
-    /**
-     * 并行执行多个独立的 Agent，使用 CompletableFuture 实现并发。
-     * 每个 Agent 在独立线程中执行，结果汇总后返回。
-     *
-     * @param sessionId         工作流会话 ID
-     * @param parallelAgents    要并行执行的 Agent 名称列表
-     * @param context           Agent 共享上下文
-     * @param contentCallback   SSE 内容回调
-     * @return 所有 Agent 的执行结果
-     */
-    private List<WorkflowStep> streamExecuteAgentsParallel(Long sessionId, List<String> parallelAgents,
-                                                           AgentContext context, Consumer<SseMessage> contentCallback) {
-        log.info("[WorkflowEngine] Starting parallel execution for agents: {}", parallelAgents);
-
-        List<CompletableFuture<WorkflowStep>> futures = new ArrayList<>();
-
-        for (String agentName : parallelAgents) {
-            AbstractAgent agent = findAgent(agentName);
-            if (agent == null) {
-                log.warn("[WorkflowEngine] Agent not found in parallel execution: {}", agentName);
-                continue;
-            }
-
-            CompletableFuture<WorkflowStep> future = CompletableFuture.supplyAsync(() -> {
-                try {
-                    return streamExecuteAgentStep(sessionId, agent, context, contentCallback);
-                } catch (Exception e) {
-                    log.error("[WorkflowEngine] Parallel agent {} execution error", agentName, e);
-                    return WorkflowStep.builder()
-                            .sessionId(sessionId)
-                            .agentName(agentName)
-                            .status(StepStatus.FAILED)
-                            .errorMessage(e.getMessage())
-                            .build();
-                }
-            }, parallelExecutor);
-
-            futures.add(future);
-        }
-
-        List<WorkflowStep> results = awaitParallelResults(futures);
-
-        log.info("[WorkflowEngine] Parallel execution completed for {} agents", results.size());
         return results;
     }
 
@@ -795,190 +698,107 @@ public class WorkflowEngine {
     }
 
     /**
-     * 执行单个 Agent 步骤，包含重试机制。
-     *
-     * 执行流程：
-     * 1. 创建 PENDING 状态的 step 记录
-     * 2. 标记为 RUNNING
-     * 3. 调用 agent.execute()
-     * 4. 成功则标记为 COMPLETED，失败则重试
-     *
-     * 重试策略：
-     * - 最多重试 MAX_RETRIES 次
-     * - 每次重试前等待 1s * attempt（指数退避）
-     * - 所有重试耗尽后标记为 FAILED
-     *
-     * @param sessionId 工作流会话 ID
-     * @param agent     要执行的 Agent
-     * @param context   共享上下文
-     * @return 执行完成的 WorkflowStep
+     * 执行单个 Agent 步骤。普通与流式入口共享步骤状态、执行次数和线性退避逻辑；
+     * {@code contentCallback == null} 表示普通执行，否则发送 Agent 级 SSE 事件。
      */
-    private WorkflowStep executeAgentStep(Long sessionId, AbstractAgent agent, AgentContext context) {
+    private WorkflowStep executeAgentStep(Long sessionId, AbstractAgent agent, AgentContext context,
+                                          Consumer<SseMessage> contentCallback) {
         String agentName = agent.getName();
         String outputKey = agentName + "_output";
-        int maxRetries = agent.getMaxRetries();
+        int maxAttempts = agent.getMaxRetries();
         long timeoutSeconds = workflowProperties.getAgentTimeoutSeconds();
 
-        for (int attempt = 1; attempt <= maxRetries; attempt++) {
-            // 创建步骤记录（PENDING）
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             WorkflowStep step = WorkflowStep.create(sessionId, agentName);
             step = stepRepo.save(step);
-
-            // 标记为 RUNNING
             step = step.withRunning(Instant.now());
             stepRepo.save(step);
 
+            if (contentCallback != null) {
+                contentCallback.accept(SseMessage.agentStart(sessionId, agentName));
+            }
+
             try {
-                // 执行 Agent 的核心逻辑（调用 LLM），带超时控制
-                String output = executeWithTimeout(sessionId, agent, context, timeoutSeconds);
-
-                // 将输出保存到上下文，供后续 Agent 使用
+                String output = invokeAgent(
+                        sessionId, agent, context, timeoutSeconds, contentCallback);
                 context.putShared(outputKey, output);
-
-                // 记录执行步骤到上下文
                 context.addStep(agentName, output, true, attempt);
-
-                // 标记为 COMPLETED
                 step = step.withCompleted(output, Instant.now());
                 stepRepo.save(step);
 
+                if (contentCallback != null) {
+                    contentCallback.accept(SseMessage.agentEnd(sessionId, agentName));
+                }
                 log.info("[WorkflowEngine] Agent {} completed in {} attempt(s)", agentName, attempt);
                 return step;
             } catch (Exception e) {
                 log.warn("[WorkflowEngine] Agent {} failed attempt {}", agentName, attempt, e);
-
-                // 标记为 FAILED
                 step = step.withFailed(e.getMessage(), Instant.now());
                 stepRepo.save(step);
 
-                if (attempt < maxRetries) {
-                    try {
-                        // 线性退避：等待 1s, 2s, 3s
-                        Thread.sleep(1000L * attempt);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
+                if (attempt < maxAttempts && !waitBeforeRetry(attempt)) {
+                    break;
                 }
             }
         }
 
-        // 所有重试耗尽，标记最终失败状态
         WorkflowStep step = WorkflowStep.builder()
                 .sessionId(sessionId)
                 .agentName(agentName)
                 .status(StepStatus.FAILED)
-                .errorMessage("All " + maxRetries + " retries exhausted")
-                .iteration(maxRetries)
+                .errorMessage("All " + maxAttempts + " attempts exhausted")
+                .iteration(maxAttempts)
                 .build();
         stepRepo.save(step);
+        if (contentCallback != null) {
+            contentCallback.accept(SseMessage.agentFailed(sessionId, agentName, step.getErrorMessage()));
+        }
         return step;
     }
 
-    /**
-     * 流式执行单个 Agent 步骤，实时推送输出。
-     *
-     * 执行流程：
-     * 1. 创建 PENDING 状态的 step 记录
-     * 2. 标记为 RUNNING，推送 agent_start 事件
-     * 3. 调用 agent.streamExecute()，实时推送内容块
-     * 4. 成功则标记为 COMPLETED，推送 agent_end 事件
-     * 5. 失败则重试
-     *
-     * @param sessionId         工作流会话 ID
-     * @param agent             要执行的 Agent
-     * @param context           共享上下文
-     * @param contentCallback   SSE 内容回调
-     * @return 执行完成的 WorkflowStep
-     */
-    private WorkflowStep streamExecuteAgentStep(Long sessionId, AbstractAgent agent, AgentContext context,
-                                                Consumer<SseMessage> contentCallback) {
-        String agentName = agent.getName();
-        String outputKey = agentName + "_output";
-        int maxRetries = agent.getMaxRetries();
-        long timeoutSeconds = workflowProperties.getAgentTimeoutSeconds();
-
-        for (int attempt = 1; attempt <= maxRetries; attempt++) {
-            WorkflowStep step = WorkflowStep.create(sessionId, agentName);
-            step = stepRepo.save(step);
-
-            step = step.withRunning(Instant.now());
-            stepRepo.save(step);
-
-            contentCallback.accept(SseMessage.agentStart(sessionId, agentName));
-
-            try {
-                StringBuilder fullOutput = new StringBuilder();
-                Consumer<String> tokenCallback = content -> {
-                    fullOutput.append(content);
-                    contentCallback.accept(SseMessage.agentContent(sessionId, agentName, content));
-                };
-
-                String output = streamExecuteWithTimeout(sessionId, agent, context, timeoutSeconds, tokenCallback);
-
-                context.putShared(outputKey, output);
-                context.addStep(agentName, output, true, attempt);
-
-                step = step.withCompleted(output, Instant.now());
-                stepRepo.save(step);
-
-                contentCallback.accept(SseMessage.agentEnd(sessionId, agentName));
-                log.info("[WorkflowEngine] Agent {} completed in {} attempt(s)", agentName, attempt);
-                return step;
-            } catch (Exception e) {
-                log.warn("[WorkflowEngine] Agent {} failed attempt {}", agentName, attempt, e);
-
-                step = step.withFailed(e.getMessage(), Instant.now());
-                stepRepo.save(step);
-
-                if (attempt < maxRetries) {
-                    try {
-                        Thread.sleep(1000L * attempt);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-            }
+    private String invokeAgent(Long sessionId, AbstractAgent agent, AgentContext context,
+                               long timeoutSeconds, Consumer<SseMessage> contentCallback) throws Exception {
+        Callable<String> invocation;
+        if (contentCallback == null) {
+            invocation = () -> agent.execute(context);
+        } else {
+            Consumer<String> tokenCallback = content -> contentCallback.accept(
+                    SseMessage.agentContent(sessionId, agent.getName(), content));
+            invocation = () -> agent.streamExecute(context, tokenCallback);
         }
+        return executeWithTimeout(
+                sessionId, agent.getName(), context, timeoutSeconds, invocation);
+    }
 
-        WorkflowStep step = WorkflowStep.builder()
-                .sessionId(sessionId)
-                .agentName(agentName)
-                .status(StepStatus.FAILED)
-                .errorMessage("All " + maxRetries + " retries exhausted")
-                .iteration(maxRetries)
-                .build();
-        stepRepo.save(step);
-        contentCallback.accept(SseMessage.agentFailed(sessionId, agentName, step.getErrorMessage()));
-        return step;
+    /** 线性退避：第 N 次失败后等待 N 秒；中断时恢复标志并停止重试。 */
+    private boolean waitBeforeRetry(int attempt) {
+        try {
+            Thread.sleep(1000L * attempt);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     /**
      * 带超时控制的 Agent 执行。
      *
-     * 在独立线程中执行 agent.execute()，超时后抛出 TimeoutException，
+     * 在独立线程中执行 Agent 调用，超时后抛出 TimeoutException，
      * 由调用方重试或标记失败。避免单个 Agent 阻塞整个工作流。
      *
      * 注意：超时后底层 LLM 调用可能仍在进行，但本工作流不再等待其结果。
      */
-    private String executeWithTimeout(Long sessionId, AbstractAgent agent, AgentContext context,
-                                      long timeoutSeconds) throws Exception {
+    private <T> T executeWithTimeout(Long sessionId, String agentName, AgentContext context,
+                                     long timeoutSeconds, Callable<T> invocation) throws Exception {
         if (timeoutSeconds <= 0) {
-            return withAgentContext(sessionId, agent.getName(), context, () -> agent.execute(context));
+            return withAgentContext(sessionId, agentName, context, invocation);
         }
 
-        Future<String> future = timeoutExecutor.submit(() -> {
-            UserContextHolder.set(new com.tripdesigner.common.security.UserContext(
-                    context.getUserId(), context.getUserEmail()));
-            AgentContextHolder.set(context);
-            AgentExecutionContextHolder.set(sessionId, agent.getName());
+        Future<T> future = timeoutExecutor.submit(() -> {
             try {
-                return agent.execute(context);
+                return withAgentContext(sessionId, agentName, context, invocation);
             } finally {
-                UserContextHolder.clear();
-                AgentContextHolder.clear();
-                AgentExecutionContextHolder.clear();
                 currentTripId.remove();
             }
         });
@@ -987,7 +807,7 @@ public class WorkflowEngine {
         } catch (TimeoutException e) {
             future.cancel(true);
             throw new BizException(ResultCode.AI_GENERATION_FAILED,
-                    "Agent " + agent.getName() + " timed out after " + timeoutSeconds + " seconds");
+                    "Agent " + agentName + " timed out after " + timeoutSeconds + " seconds");
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof Exception ex) {
@@ -1270,60 +1090,25 @@ public class WorkflowEngine {
     }
 
     /**
-     * 带超时控制的 Agent 流式执行。
-     *
-     * 在独立线程中执行 agent.streamExecute()，超时后抛出 TimeoutException。
-     */
-    private String streamExecuteWithTimeout(Long sessionId, AbstractAgent agent, AgentContext context,
-                                           long timeoutSeconds,
-                                           Consumer<String> contentCallback) throws Exception {
-        if (timeoutSeconds <= 0) {
-            return withAgentContext(sessionId, agent.getName(), context,
-                    () -> agent.streamExecute(context, contentCallback));
-        }
-
-        Future<String> future = timeoutExecutor.submit(() -> {
-            UserContextHolder.set(new com.tripdesigner.common.security.UserContext(
-                    context.getUserId(), context.getUserEmail()));
-            AgentContextHolder.set(context);
-            AgentExecutionContextHolder.set(sessionId, agent.getName());
-            try {
-                return agent.streamExecute(context, contentCallback);
-            } finally {
-                UserContextHolder.clear();
-                AgentContextHolder.clear();
-                AgentExecutionContextHolder.clear();
-                currentTripId.remove();
-            }
-        });
-        try {
-            return future.get(timeoutSeconds, TimeUnit.SECONDS);
-        } catch (TimeoutException e) {
-            future.cancel(true);
-            throw new BizException(ResultCode.AI_GENERATION_FAILED,
-                    "Agent " + agent.getName() + " timed out after " + timeoutSeconds + " seconds");
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof Exception ex) {
-                throw ex;
-            }
-            throw e;
-        }
-    }
-
-    /**
-     * 在当前线程临时绑定工作流上下文，并在执行完成后恢复原上下文。
+     * 在当前线程临时绑定用户、工作流和 Agent 执行上下文，并在完成后恢复原上下文。
      * 兼容单元测试、禁用超时以及 CompletableFuture 并行执行场景。
      */
     private <T> T withAgentContext(Long sessionId, String agentName, AgentContext context,
                                    Callable<T> action) throws Exception {
+        UserContext previousUser = UserContextHolder.get();
         AgentContext previous = AgentContextHolder.get();
         AgentExecutionContextHolder.ExecutionContext previousExecution = AgentExecutionContextHolder.get();
+        UserContextHolder.set(new UserContext(context.getUserId(), context.getUserEmail()));
         AgentContextHolder.set(context);
         AgentExecutionContextHolder.set(sessionId, agentName);
         try {
             return action.call();
         } finally {
+            if (previousUser == null) {
+                UserContextHolder.clear();
+            } else {
+                UserContextHolder.set(previousUser);
+            }
             if (previous == null) {
                 AgentContextHolder.clear();
             } else {
