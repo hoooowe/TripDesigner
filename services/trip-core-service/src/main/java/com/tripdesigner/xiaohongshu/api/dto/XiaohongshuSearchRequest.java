@@ -13,5 +13,7 @@ import lombok.NoArgsConstructor;
 public class XiaohongshuSearchRequest {
     @NotBlank
     private String keyword;
+
+    @Builder.Default
     private Integer limit = 5;
 }
