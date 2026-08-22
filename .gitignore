@@ -78,6 +78,7 @@ services/trip-core-service/src/main/resources/static/index.html
 # 个人面试草稿默认不入库，只公开可复现的项目讲解与评测材料。
 inter/*
 !inter/backend-business-deep-dive.md
+!inter/resume-interview-defense.md
 !inter/evaluation/
 inter/evaluation/*
 !inter/evaluation/README.md
