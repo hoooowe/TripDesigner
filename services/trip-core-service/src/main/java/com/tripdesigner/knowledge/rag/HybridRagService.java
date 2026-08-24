@@ -4,6 +4,7 @@ import com.tripdesigner.knowledge.config.KnowledgeProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.context.annotation.Primary;
 
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -54,6 +55,7 @@ import java.util.Map;
  */
 @Slf4j
 @Service
+@Primary
 @RequiredArgsConstructor
 public class HybridRagService implements RagRetrievalService {
 

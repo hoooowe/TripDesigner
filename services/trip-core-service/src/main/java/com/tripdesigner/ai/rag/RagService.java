@@ -35,6 +35,7 @@ public class RagService {
     private final ObjectMapper objectMapper;
 
     private static final String RAG_CACHE_PREFIX = "rag:search:documents:v2:";
+    private static final String RAG_INDEX_VERSION_KEY = "rag:index-version:v2";
     private static final Duration RAG_CACHE_TTL = Duration.ofHours(1);
 
     /**
@@ -47,9 +48,15 @@ public class RagService {
         try {
             Document doc = new Document(content, metadata);
             vectorStore.add(List.of(doc));
+            try {
+                redisTemplate.opsForValue().increment(RAG_INDEX_VERSION_KEY);
+            } catch (Exception cacheException) {
+                log.debug("[RagService] Cache generation update failed: {}", cacheException.getMessage());
+            }
             log.debug("[RagService] Indexed document, metadata={}, contentLen={}", metadata, content.length());
         } catch (Exception e) {
             log.warn("[RagService] Failed to index document: {}", e.getMessage());
+            throw new IllegalStateException("failed to index RAG document", e);
         }
     }
 
@@ -70,7 +77,15 @@ public class RagService {
     /** 检索内容及其来源元数据，供需要可追溯引用的 Prompt 组装使用。 */
     public List<RagDocument> searchDocuments(String query, int topK, String metadataFilterExpression) {
         // 尝试从缓存读取
-        String cacheKey = RAG_CACHE_PREFIX + Integer.toHexString(Objects.hash(query, topK, metadataFilterExpression));
+        String generation = "0";
+        try {
+            String storedGeneration = redisTemplate.opsForValue().get(RAG_INDEX_VERSION_KEY);
+            if (storedGeneration != null) generation = storedGeneration;
+        } catch (Exception ignored) {
+            // Continue without cache generation while Redis is unavailable.
+        }
+        String cacheKey = RAG_CACHE_PREFIX
+                + Integer.toHexString(Objects.hash(generation, query, topK, metadataFilterExpression));
         try {
             String cached = redisTemplate.opsForValue().get(cacheKey);
             if (cached != null) {

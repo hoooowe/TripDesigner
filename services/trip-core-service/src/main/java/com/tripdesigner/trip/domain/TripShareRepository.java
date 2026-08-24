@@ -15,5 +15,6 @@ public interface TripShareRepository {
     Optional<TripShare> findByToken(String token);
     Optional<TripShare> findById(Long id);
     List<TripShare> findByTripId(Long tripId);
+    boolean consumeView(String token);
     void deleteById(Long id);
 }

@@ -56,6 +56,11 @@ public class TripShareRepositoryImpl implements TripShareRepository {
     }
 
     @Override
+    public boolean consumeView(String token) {
+        return mapper.consumeView(token) == 1;
+    }
+
+    @Override
     public void deleteById(Long id) {
         mapper.deleteById(id);
     }

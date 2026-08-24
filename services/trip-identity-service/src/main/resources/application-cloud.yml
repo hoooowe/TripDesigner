@@ -44,3 +44,7 @@ seata:
   service:
     vgroup-mapping:
       trip_tx_group: default
+
+trip:
+  internal:
+    token: ${INTERNAL_SERVICE_TOKEN}

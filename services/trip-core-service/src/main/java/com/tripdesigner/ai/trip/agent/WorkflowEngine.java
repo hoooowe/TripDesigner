@@ -544,14 +544,10 @@ public class WorkflowEngine {
     private List<WorkflowStep> awaitParallelResults(List<CompletableFuture<WorkflowStep>> futures) {
         CompletableFuture<Void> all = CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
         try {
-            if (workflowProperties.getAgentTimeoutSeconds() <= 0) {
-                all.get();
-            } else {
-                all.get(workflowProperties.getAgentTimeoutSeconds() * 2, TimeUnit.SECONDS);
-            }
-        } catch (TimeoutException e) {
-            log.warn("[WorkflowEngine] Parallel execution timeout, cancelling remaining futures");
-            futures.forEach(future -> future.cancel(true));
+            // Each agent invocation already has a bounded timeout and retry budget.
+            // Waiting for those tasks prevents cancelled CompletableFutures from leaving
+            // workers that later mutate the shared workflow context.
+            all.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             futures.forEach(future -> future.cancel(true));

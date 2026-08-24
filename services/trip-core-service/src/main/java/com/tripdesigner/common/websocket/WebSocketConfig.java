@@ -1,6 +1,7 @@
 package com.tripdesigner.common.websocket;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
@@ -20,10 +21,15 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class WebSocketConfig implements WebSocketConfigurer {
 
     private final WorkflowWebSocketHandler workflowWebSocketHandler;
+    private final WorkflowHandshakeInterceptor workflowHandshakeInterceptor;
+
+    @Value("${app.websocket.allowed-origin-patterns:http://localhost:*}")
+    private String allowedOriginPatterns;
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(workflowWebSocketHandler, "/ws/workflow/{sessionId}")
-                .setAllowedOrigins("*");
+                .addInterceptors(workflowHandshakeInterceptor)
+                .setAllowedOriginPatterns(allowedOriginPatterns.split(","));
     }
 }

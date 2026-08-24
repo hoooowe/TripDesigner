@@ -25,6 +25,8 @@ import java.util.stream.Collectors;
 public class TripDayAppService {
     private final TripRepository tripRepo;
     private final TripDayRepository tripDayRepo;
+    private final TripActivityRepository tripActivityRepo;
+    private final TripDetailCacheInvalidator cacheInvalidator;
 
     @Transactional(readOnly = true)
     public List<TripDayVo> list(Long tripId) {
@@ -42,6 +44,7 @@ public class TripDayAppService {
         TripDay day = TripDay.create(tripId, req.getDayNumber(), req.getDate(),
                 req.getTitle(), req.getDescription());
         TripDay saved = tripDayRepo.save(day);
+        cacheInvalidator.evictAfterCommit(tripId);
         return TripDayVo.from(saved, List.of());
     }
 
@@ -58,6 +61,7 @@ public class TripDayAppService {
 
         TripDay updated = day.withUpdatedFields(req.getDate(), req.getTitle(), req.getDescription());
         TripDay saved = tripDayRepo.save(updated);
+        cacheInvalidator.evictAfterCommit(tripId);
         return TripDayVo.from(saved, List.of());
     }
 
@@ -71,7 +75,10 @@ public class TripDayAppService {
         if (!day.getTripId().equals(tripId)) {
             throw new BizException(ResultCode.TRIP_DAY_NOT_FOUND);
         }
+        tripActivityRepo.findByTripDayId(dayId)
+                .forEach(activity -> tripActivityRepo.deleteById(activity.getId()));
         tripDayRepo.deleteById(dayId);
+        cacheInvalidator.evictAfterCommit(tripId);
     }
 
     private UserContext requireAuth() {

@@ -83,6 +83,8 @@ seata:
 
 # 身份接口在微服务模式下仅由 trip-identity-service 暴露。
 trip:
+  internal:
+    token: ${INTERNAL_SERVICE_TOKEN}
   api:
     identity:
       enabled: false

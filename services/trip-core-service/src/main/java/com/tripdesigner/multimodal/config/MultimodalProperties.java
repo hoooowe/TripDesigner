@@ -26,6 +26,11 @@ public class MultimodalProperties {
     private String model = "bakllava";
 
     public Path resolveStoragePath(String filename) {
-        return Path.of(storageDir).resolve(filename);
+        Path storageRoot = Path.of(storageDir).toAbsolutePath().normalize();
+        Path resolved = storageRoot.resolve(filename).normalize();
+        if (!resolved.startsWith(storageRoot)) {
+            throw new IllegalArgumentException("resolved upload path escapes storage directory");
+        }
+        return resolved;
     }
 }

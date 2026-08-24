@@ -15,6 +15,7 @@ import com.tripdesigner.user.domain.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -34,6 +35,11 @@ public class UserAppService {
         return userRepo.findById(userId)
                 .map(UserVo::from)
                 .orElseThrow(() -> new BizException(ResultCode.USER_NOT_FOUND));
+    }
+
+    @Transactional(readOnly = true)
+    public List<UserVo> findByIds(List<Long> userIds) {
+        return userRepo.findByIds(userIds).stream().map(UserVo::from).toList();
     }
 
     @Transactional

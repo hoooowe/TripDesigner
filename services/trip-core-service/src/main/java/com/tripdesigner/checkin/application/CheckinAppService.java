@@ -10,6 +10,12 @@ import com.tripdesigner.common.exception.BizException;
 import com.tripdesigner.common.response.ResultCode;
 import com.tripdesigner.common.security.UserContext;
 import com.tripdesigner.common.security.UserContextHolder;
+import com.tripdesigner.trip.domain.Trip;
+import com.tripdesigner.trip.domain.TripActivity;
+import com.tripdesigner.trip.domain.TripActivityRepository;
+import com.tripdesigner.trip.domain.TripDay;
+import com.tripdesigner.trip.domain.TripDayRepository;
+import com.tripdesigner.trip.domain.TripRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -35,10 +41,14 @@ import java.util.stream.Collectors;
 public class CheckinAppService {
 
     private final TripCheckinRepository repository;
+    private final TripRepository tripRepository;
+    private final TripDayRepository tripDayRepository;
+    private final TripActivityRepository tripActivityRepository;
 
     @Transactional
     public TripCheckinVo checkin(CreateCheckinRequest req) {
         UserContext ctx = requireAuth();
+        verifyReferences(req, ctx.userId());
         // 同一活动不能重复签到
         if (req.getActivityId() != null) {
             repository.findByUserAndActivity(ctx.userId(), req.getActivityId())
@@ -64,6 +74,8 @@ public class CheckinAppService {
 
     @Transactional(readOnly = true)
     public List<TripCheckinVo> listByTrip(Long tripId) {
+        UserContext ctx = requireAuth();
+        verifyTripOwner(tripId, ctx.userId());
         return repository.findByTripId(tripId).stream()
                 .map(TripCheckinVo::from)
                 .toList();
@@ -132,6 +144,40 @@ public class CheckinAppService {
             throw new BizException(ResultCode.PERMISSION_DENIED, "checkin does not belong to user");
         }
         return checkin;
+    }
+
+    private void verifyReferences(CreateCheckinRequest req, Long userId) {
+        verifyTripOwner(req.getTripId(), userId);
+
+        TripDay requestedDay = null;
+        if (req.getTripDayId() != null) {
+            requestedDay = tripDayRepository.findById(req.getTripDayId())
+                    .orElseThrow(() -> new BizException(ResultCode.TRIP_DAY_NOT_FOUND));
+            if (!req.getTripId().equals(requestedDay.getTripId())) {
+                throw new BizException(ResultCode.COMMON_BAD_REQUEST, "tripDayId does not belong to tripId");
+            }
+        }
+
+        if (req.getActivityId() != null) {
+            TripActivity activity = tripActivityRepository.findById(req.getActivityId())
+                    .orElseThrow(() -> new BizException(ResultCode.TRIP_ACTIVITY_NOT_FOUND));
+            TripDay activityDay = tripDayRepository.findById(activity.getTripDayId())
+                    .orElseThrow(() -> new BizException(ResultCode.TRIP_DAY_NOT_FOUND));
+            if (!req.getTripId().equals(activityDay.getTripId())) {
+                throw new BizException(ResultCode.COMMON_BAD_REQUEST, "activityId does not belong to tripId");
+            }
+            if (requestedDay != null && !requestedDay.getId().equals(activityDay.getId())) {
+                throw new BizException(ResultCode.COMMON_BAD_REQUEST, "activityId does not belong to tripDayId");
+            }
+        }
+    }
+
+    private void verifyTripOwner(Long tripId, Long userId) {
+        Trip trip = tripRepository.findById(tripId)
+                .orElseThrow(() -> new BizException(ResultCode.TRIP_NOT_FOUND));
+        if (!userId.equals(trip.getUserId())) {
+            throw new BizException(ResultCode.TRIP_NOT_OWNER);
+        }
     }
 
     private CheckinStatus parseStatus(String value) {

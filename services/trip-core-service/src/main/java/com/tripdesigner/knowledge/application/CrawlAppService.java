@@ -26,7 +26,7 @@ import com.tripdesigner.knowledge.pipeline.KnowledgePipeline;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 import java.time.Instant;
 import java.util.List;
@@ -48,6 +48,8 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class CrawlAppService {
+
+    private static final int REINDEX_BATCH_SIZE = 200;
 
     private final List<DataCrawler> crawlers;
     private final KnowledgePipeline knowledgePipeline;
@@ -74,7 +76,6 @@ public class CrawlAppService {
      * @return 抓取结果统计
      * @throws BizException 当指定的数据源没有对应的 Crawler 时抛出 COMMON_BAD_REQUEST
      */
-    @Transactional
     public CrawlResultVo crawl(CrawlRequest request) {
         String source = request.source();
         DataCrawler crawler = crawlers.stream()
@@ -137,7 +138,6 @@ public class CrawlAppService {
      *
      * @param request 向量化请求
      */
-    @Transactional
     public void embed(EmbedRequest request) {
         log.info("[CrawlAppService] Manual embed: entityType={}, entityId={}, contentLen={}",
                 request.entityType(), request.entityId(),
@@ -164,7 +164,6 @@ public class CrawlAppService {
      *
      * @param request 重建索引请求
      */
-    @Transactional
     public void reindex(ReindexRequest request) {
         String entityType = request.entityType();
         Long entityId = request.entityId();
@@ -210,49 +209,55 @@ public class CrawlAppService {
         int totalIndexed = 0;
         switch (entityType.toUpperCase()) {
             case "COUNTRY" -> {
-                for (Country c : countryRepository.findAll()) {
-                    totalIndexed += reindexEntity("COUNTRY", c.getId(), buildCountryContent(c));
+                for (int page = 0; ; page++) {
+                    List<Country> batch = countryRepository.findPage(page, REINDEX_BATCH_SIZE);
+                    for (Country c : batch) totalIndexed += reindexEntity("COUNTRY", c.getId(), buildCountryContent(c));
+                    if (batch.size() < REINDEX_BATCH_SIZE) break;
                 }
             }
             case "CITY" -> {
-                for (Country country : countryRepository.findAll()) {
-                    for (City city : cityRepository.findByCountryId(country.getId())) {
-                        totalIndexed += reindexEntity("CITY", city.getId(), buildCityContent(city));
-                    }
+                for (int page = 0; ; page++) {
+                    List<City> batch = cityRepository.findPage(null, page, REINDEX_BATCH_SIZE);
+                    for (City city : batch) totalIndexed += reindexEntity("CITY", city.getId(), buildCityContent(city));
+                    if (batch.size() < REINDEX_BATCH_SIZE) break;
                 }
             }
             case "POI" -> {
-                for (Country country : countryRepository.findAll()) {
-                    for (City city : cityRepository.findByCountryId(country.getId())) {
-                        for (Poi poi : poiRepository.findByCityId(city.getId())) {
-                            totalIndexed += reindexEntity("POI", poi.getId(), buildPoiContent(poi));
-                        }
-                    }
+                for (int page = 0; ; page++) {
+                    List<Poi> batch = poiRepository.findPage(null, null, page, REINDEX_BATCH_SIZE);
+                    for (Poi poi : batch) totalIndexed += reindexEntity("POI", poi.getId(), buildPoiContent(poi));
+                    if (batch.size() < REINDEX_BATCH_SIZE) break;
                 }
             }
             case "RESTAURANT" -> {
-                List<RestaurantPO> restaurants = restaurantMapper.selectList(null);
-                for (RestaurantPO r : restaurants) {
-                    totalIndexed += reindexEntity("RESTAURANT", r.getId(), buildRestaurantContent(r));
+                for (long page = 1; ; page++) {
+                    List<RestaurantPO> batch = restaurantMapper.selectPage(new Page<>(page, REINDEX_BATCH_SIZE), null).getRecords();
+                    for (RestaurantPO r : batch) totalIndexed += reindexEntity("RESTAURANT", r.getId(), buildRestaurantContent(r));
+                    if (batch.size() < REINDEX_BATCH_SIZE) break;
                 }
             }
             case "HOTEL" -> {
-                List<HotelPO> hotels = hotelMapper.selectList(null);
-                for (HotelPO h : hotels) {
-                    totalIndexed += reindexEntity("HOTEL", h.getId(), buildHotelContent(h));
+                for (long page = 1; ; page++) {
+                    List<HotelPO> batch = hotelMapper.selectPage(new Page<>(page, REINDEX_BATCH_SIZE), null).getRecords();
+                    for (HotelPO h : batch) totalIndexed += reindexEntity("HOTEL", h.getId(), buildHotelContent(h));
+                    if (batch.size() < REINDEX_BATCH_SIZE) break;
                 }
             }
             case "ROUTE" -> {
-                List<RoutePO> routes = routeMapper.selectList(null);
-                for (RoutePO r : routes) {
-                    totalIndexed += reindexEntity("ROUTE", r.getId(), buildRouteContent(r));
+                for (long page = 1; ; page++) {
+                    List<RoutePO> batch = routeMapper.selectPage(new Page<>(page, REINDEX_BATCH_SIZE), null).getRecords();
+                    for (RoutePO r : batch) totalIndexed += reindexEntity("ROUTE", r.getId(), buildRouteContent(r));
+                    if (batch.size() < REINDEX_BATCH_SIZE) break;
                 }
             }
             case "TRAVEL_GUIDE" -> {
-                List<TravelGuidePO> guides = travelGuideMapper.selectList(null);
-                for (TravelGuidePO g : guides) {
-                    String content = g.getContent() != null ? g.getContent() : "";
-                    totalIndexed += reindexEntity("TRAVEL_GUIDE", g.getId(), content);
+                for (long page = 1; ; page++) {
+                    List<TravelGuidePO> batch = travelGuideMapper.selectPage(new Page<>(page, REINDEX_BATCH_SIZE), null).getRecords();
+                    for (TravelGuidePO g : batch) {
+                        String content = g.getContent() != null ? g.getContent() : "";
+                        totalIndexed += reindexEntity("TRAVEL_GUIDE", g.getId(), content);
+                    }
+                    if (batch.size() < REINDEX_BATCH_SIZE) break;
                 }
             }
             default -> log.warn("[CrawlAppService] Unknown entity type for reindex: {}", entityType);

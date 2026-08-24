@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
@@ -44,6 +45,7 @@ public class TripAppService {
     private final ExperienceRepository experienceRepo;
     private final MultimodalUploadRepository multimodalUploadRepo;
     private final StringRedisTemplate redisTemplate;
+    private final TripDetailCacheInvalidator cacheInvalidator;
     private final ObjectMapper objectMapper;
 
     private static final String TRIP_DETAIL_CACHE_KEY = "trip:detail:";
@@ -124,9 +126,13 @@ public class TripAppService {
                 .orElseThrow(() -> new BizException(ResultCode.TRIP_NOT_FOUND));
         verifyOwner(trip.getUserId(), ctx.userId());
 
-        List<TripDayVo> days = tripDayRepo.findByTripId(tripId).stream()
-                .map(d -> TripDayVo.from(d, tripActivityRepo.findByTripDayId(d.getId())
-                        .stream().map(TripActivityVo::from).collect(Collectors.toList())))
+        List<TripDay> tripDays = tripDayRepo.findByTripId(tripId);
+        Map<Long, List<TripActivity>> activitiesByDay = tripActivityRepo
+                .findByTripDayIds(tripDays.stream().map(TripDay::getId).toList()).stream()
+                .collect(Collectors.groupingBy(TripActivity::getTripDayId));
+        List<TripDayVo> days = tripDays.stream()
+                .map(d -> TripDayVo.from(d, activitiesByDay.getOrDefault(d.getId(), List.of())
+                        .stream().map(TripActivityVo::from).toList()))
                 .collect(Collectors.toList());
 
         TripDetailVo result = TripDetailVo.from(TripVo.from(trip), days);
@@ -202,11 +208,7 @@ public class TripAppService {
     }
 
     private void evictCache(Long tripId) {
-        try {
-            redisTemplate.delete(TRIP_DETAIL_CACHE_KEY + tripId);
-        } catch (Exception e) {
-            log.warn("[TripAppService] Cache evict failed for trip {}: {}", tripId, e.getMessage());
-        }
+        cacheInvalidator.evictAfterCommit(tripId);
     }
 
     private UserContext requireAuth() {
@@ -238,9 +240,13 @@ public class TripAppService {
                 .orElseThrow(() -> new BizException(ResultCode.TRIP_NOT_FOUND));
         verifyOwner(trip.getUserId(), userId);
 
-        List<TripDayVo> days = tripDayRepo.findByTripId(tripId).stream()
-                .map(d -> TripDayVo.from(d, tripActivityRepo.findByTripDayId(d.getId())
-                        .stream().map(TripActivityVo::from).collect(Collectors.toList())))
+        List<TripDay> tripDays = tripDayRepo.findByTripId(tripId);
+        Map<Long, List<TripActivity>> activitiesByDay = tripActivityRepo
+                .findByTripDayIds(tripDays.stream().map(TripDay::getId).toList()).stream()
+                .collect(Collectors.groupingBy(TripActivity::getTripDayId));
+        List<TripDayVo> days = tripDays.stream()
+                .map(d -> TripDayVo.from(d, activitiesByDay.getOrDefault(d.getId(), List.of())
+                        .stream().map(TripActivityVo::from).toList()))
                 .collect(Collectors.toList());
 
         return TripDetailVo.from(TripVo.from(trip), days);
@@ -255,6 +261,7 @@ public class TripAppService {
 
         TripDay day = TripDay.create(tripId, dayNumber, date, title, description);
         TripDay saved = tripDayRepo.save(day);
+        evictCache(tripId);
         return TripDayVo.from(saved, List.of());
     }
 
@@ -305,6 +312,7 @@ public class TripAppService {
 
         TripActivity activity = TripActivity.create(tripDayId, name, startTime, endTime, category, place, description);
         TripActivity saved = tripActivityRepo.save(activity);
+        evictCache(day.getTripId());
         return TripActivityVo.from(saved);
     }
 

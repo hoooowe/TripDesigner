@@ -18,7 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 旅行组队应用服务。
@@ -67,28 +70,22 @@ public class TeamAppService {
     public PageResult<TravelTeamVo> listOpenTeams(int page, int size) {
         Long currentUserId = currentUserIdOrNull();
         List<TravelTeam> teams = teamRepository.findOpen(page, size);
-        List<TravelTeamVo> vos = teams.stream()
-                .map(t -> toTeamVo(t, currentUserId))
-                .toList();
-        return new PageResult<>(page, size, vos.size(), vos);
+        List<TravelTeamVo> vos = toTeamVos(teams, currentUserId);
+        return new PageResult<>(page, size, teamRepository.countOpen(), vos);
     }
 
     @Transactional(readOnly = true)
     public List<TravelTeamVo> listMyCreatedTeams() {
         UserContext ctx = requireAuth();
-        return teamRepository.findByCreator(ctx.userId()).stream()
-                .map(t -> toTeamVo(t, ctx.userId()))
-                .toList();
+        return toTeamVos(teamRepository.findByCreator(ctx.userId()), ctx.userId());
     }
 
     @Transactional(readOnly = true)
     public List<TravelTeamVo> listMyJoinedTeams() {
         UserContext ctx = requireAuth();
-        return memberRepository.findByUserId(ctx.userId()).stream()
-                .map(m -> teamRepository.findById(m.getTeamId()).orElse(null))
-                .filter(t -> t != null)
-                .map(t -> toTeamVo(t, ctx.userId()))
-                .toList();
+        List<Long> teamIds = memberRepository.findByUserId(ctx.userId()).stream()
+                .map(TeamMember::getTeamId).toList();
+        return toTeamVos(teamRepository.findByIds(teamIds), ctx.userId());
     }
 
     @Transactional(readOnly = true)
@@ -151,19 +148,12 @@ public class TeamAppService {
         if (application.getStatus() != ApplicationStatus.PENDING) {
             throw new BizException(ResultCode.COMMON_BAD_REQUEST, "申请已处理");
         }
-        if (team.isFull()) {
+        if (!teamRepository.reserveMemberSlot(team.getId())) {
             throw new BizException(ResultCode.COMMON_BAD_REQUEST, "队伍已满，无法加入");
         }
 
         TeamApplication approved = applicationRepository.save(application.approve(ctx.userId()));
         memberRepository.save(TeamMember.member(team.getId(), application.getApplicantId()));
-        teamRepository.save(team.withMemberCount(1));
-
-        // 队伍满员时自动切换状态
-        TravelTeam refreshed = teamRepository.findById(team.getId()).orElse(team);
-        if (refreshed.isFull()) {
-            teamRepository.save(refreshed.withStatus(TeamStatus.FULL));
-        }
 
         String email = userEmail(approved.getApplicantId()).orElse("");
         return TeamApplicationVo.from(approved, email);
@@ -227,17 +217,17 @@ public class TeamAppService {
             throw new BizException(ResultCode.COMMON_BAD_REQUEST, "你不是该队伍成员");
         }
         memberRepository.deleteByTeamIdAndUserId(teamId, ctx.userId());
-        teamRepository.save(team.withMemberCount(-1));
+        teamRepository.releaseMemberSlot(teamId);
     }
 
     /** 匹配推荐：按目的地+日期重叠查找可加入的队伍 */
     @Transactional(readOnly = true)
     public List<TravelTeamVo> findMatches(String destination, LocalDate startDate, LocalDate endDate) {
         Long currentUserId = currentUserIdOrNull();
-        return teamRepository.findMatches(destination, startDate, endDate).stream()
+        List<TravelTeam> teams = teamRepository.findMatches(destination, startDate, endDate).stream()
                 .filter(t -> currentUserId == null || !t.getCreatorId().equals(currentUserId))
-                .map(t -> toTeamVo(t, currentUserId))
                 .toList();
+        return toTeamVos(teams, currentUserId);
     }
 
     // ========== 私有方法 ==========
@@ -250,6 +240,24 @@ public class TeamAppService {
         boolean hasApplied = currentUserId != null
                 && applicationRepository.findByTeamAndApplicant(team.getId(), currentUserId).isPresent();
         return TravelTeamVo.from(team, creatorEmail, isCreator, isMember, hasApplied);
+    }
+
+    private List<TravelTeamVo> toTeamVos(List<TravelTeam> teams, Long currentUserId) {
+        if (teams.isEmpty()) return List.of();
+        List<Long> teamIds = teams.stream().map(TravelTeam::getId).toList();
+        Set<Long> memberTeamIds = currentUserId == null ? Set.of()
+                : memberRepository.findTeamIdsByUser(currentUserId, teamIds);
+        Set<Long> appliedTeamIds = currentUserId == null ? Set.of()
+                : applicationRepository.findAppliedTeamIds(currentUserId, teamIds);
+        Map<Long, String> creatorEmails = userDirectory.findByIds(
+                        teams.stream().map(TravelTeam::getCreatorId).distinct().toList())
+                .values().stream().collect(Collectors.toMap(UserDirectory.UserSummary::id,
+                        user -> user.email() != null ? user.email() : ""));
+        return teams.stream().map(team -> TravelTeamVo.from(team,
+                        creatorEmails.getOrDefault(team.getCreatorId(), ""),
+                        currentUserId != null && currentUserId.equals(team.getCreatorId()),
+                        memberTeamIds.contains(team.getId()), appliedTeamIds.contains(team.getId())))
+                .toList();
     }
 
     private TravelTeam loadTeam(Long id) {

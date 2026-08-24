@@ -24,4 +24,7 @@ public interface KnowledgeSourceRepository {
 
     /** 查询待处理（PENDING）的数据源记录，按创建时间升序 */
     List<KnowledgeSource> findPending(int limit);
+
+    /** Periodic candidates include successful sources and retryable failures. */
+    List<KnowledgeSource> findSyncCandidates(int limit, int maxRetries);
 }

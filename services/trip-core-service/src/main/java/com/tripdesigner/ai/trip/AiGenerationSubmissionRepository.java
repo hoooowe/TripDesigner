@@ -2,6 +2,7 @@ package com.tripdesigner.ai.trip;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementCallback;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -12,6 +13,16 @@ import java.util.Optional;
 public class AiGenerationSubmissionRepository {
 
     private final JdbcTemplate jdbcTemplate;
+
+    /** Serializes submissions sharing an idempotency key for the current DB transaction. */
+    public void lockRequestId(String requestId) {
+        jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext(?))",
+                (PreparedStatementCallback<Void>) statement -> {
+                    statement.setString(1, requestId);
+                    statement.execute();
+                    return null;
+                });
+    }
 
     public Optional<AiGenerationSubmission> findByRequestId(String requestId) {
         List<AiGenerationSubmission> results = jdbcTemplate.query("""

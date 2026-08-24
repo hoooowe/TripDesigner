@@ -2,6 +2,8 @@ package com.tripdesigner.team.domain;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Collection;
+import java.util.Set;
 
 public interface TeamMemberRepository {
     TeamMember save(TeamMember member);
@@ -10,4 +12,5 @@ public interface TeamMemberRepository {
     List<TeamMember> findByUserId(Long userId);
     void deleteByTeamIdAndUserId(Long teamId, Long userId);
     int countByTeamId(Long teamId);
+    Set<Long> findTeamIdsByUser(Long userId, Collection<Long> teamIds);
 }

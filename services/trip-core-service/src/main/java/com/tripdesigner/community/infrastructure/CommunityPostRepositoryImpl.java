@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tripdesigner.community.domain.CommunityPost;
 import com.tripdesigner.community.domain.CommunityPostRepository;
 import com.tripdesigner.community.domain.PostStatus;
+import com.tripdesigner.common.exception.BizException;
+import com.tripdesigner.common.response.ResultCode;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -32,7 +34,9 @@ public class CommunityPostRepositoryImpl implements CommunityPostRepository {
         if (po.getId() == null) {
             mapper.insert(po);
         } else {
-            mapper.updateById(po);
+            if (mapper.updateById(po) != 1) {
+                throw new BizException(ResultCode.COMMON_BAD_REQUEST, "post was modified concurrently");
+            }
         }
         return fromPO(po);
     }
@@ -40,6 +44,12 @@ public class CommunityPostRepositoryImpl implements CommunityPostRepository {
     @Override
     public Optional<CommunityPost> findById(Long id) {
         return Optional.ofNullable(mapper.selectById(id)).map(this::fromPO);
+    }
+
+    @Override
+    public List<CommunityPost> findByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        return mapper.selectBatchIds(ids).stream().map(this::fromPO).toList();
     }
 
     @Override
@@ -83,6 +93,11 @@ public class CommunityPostRepositoryImpl implements CommunityPostRepository {
         return mapper.selectCount(Wrappers.<CommunityPostPO>lambdaQuery()
                 .eq(CommunityPostPO::getStatus, PostStatus.PUBLISHED.name()));
     }
+
+    @Override public void incrementViewCount(Long id) { mapper.incrementViewCount(id); }
+    @Override public void adjustLikeCount(Long id, int delta) { mapper.adjustLikeCount(id, delta); }
+    @Override public void adjustCommentCount(Long id, int delta) { mapper.adjustCommentCount(id, delta); }
+    @Override public void adjustFavoriteCount(Long id, int delta) { mapper.adjustFavoriteCount(id, delta); }
 
     @Override
     public void deleteById(Long id) {

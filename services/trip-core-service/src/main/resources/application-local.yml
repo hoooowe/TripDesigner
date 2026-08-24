@@ -25,8 +25,8 @@ spring:
       model: ${AI_MULTIMODAL_MODEL:sensenova-6.7-flash-lite}
     vectorstore:
       pgvector:
-        # nomic-embed-text 输出 768 维
-        dimensions: ${AI_EMBEDDING_DIMENSIONS:768}
+        # 与生产迁移和默认 text-embedding-3-small 保持一致；使用其他模型时需同步迁移列维度。
+        dimensions: ${AI_EMBEDDING_DIMENSIONS:1536}
 
 jwt:
   secret: ${JWT_SECRET:tripdesigner_jwt_secret_for_local_dev_only_not_for_production}

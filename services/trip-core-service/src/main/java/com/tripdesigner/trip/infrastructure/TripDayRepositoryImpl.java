@@ -46,6 +46,16 @@ public class TripDayRepositoryImpl implements TripDayRepository {
     }
 
     @Override
+    public List<TripDay> findByTripIds(List<Long> tripIds) {
+        if (tripIds == null || tripIds.isEmpty()) return List.of();
+        return mapper.selectList(Wrappers.<TripDayPO>lambdaQuery()
+                        .in(TripDayPO::getTripId, tripIds)
+                        .orderByAsc(TripDayPO::getTripId)
+                        .orderByAsc(TripDayPO::getDayNumber))
+                .stream().map(this::fromPO).toList();
+    }
+
+    @Override
     public void deleteById(Long id) {
         mapper.deleteById(id);
     }

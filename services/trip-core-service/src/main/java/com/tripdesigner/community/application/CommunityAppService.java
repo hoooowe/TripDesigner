@@ -53,52 +53,44 @@ public class CommunityAppService {
     public PageResult<CommunityPostVo> listPosts(int page, int size) {
         Long currentUserId = currentUserIdOrNull();
         List<CommunityPost> posts = postRepository.findAll(page, size);
-        List<CommunityPostVo> vos = posts.stream()
-                .map(p -> toPostVo(p, currentUserId))
-                .toList();
+        List<CommunityPostVo> vos = toPostVos(posts, currentUserId);
         return new PageResult<>(page, size, postRepository.count(), vos);
     }
 
     @Transactional(readOnly = true)
     public List<CommunityPostVo> listHotPosts(int limit) {
         Long currentUserId = currentUserIdOrNull();
-        return postRepository.findHot(limit).stream()
-                .map(p -> toPostVo(p, currentUserId))
-                .toList();
+        return toPostVos(postRepository.findHot(limit), currentUserId);
     }
 
     @Transactional(readOnly = true)
     public List<CommunityPostVo> listByDestination(String destination, int page, int size) {
         Long currentUserId = currentUserIdOrNull();
-        return postRepository.findByDestination(destination, page, size).stream()
-                .map(p -> toPostVo(p, currentUserId))
-                .toList();
+        return toPostVos(postRepository.findByDestination(destination, page, size), currentUserId);
     }
 
     @Transactional(readOnly = true)
     public List<CommunityPostVo> listMyPosts() {
         UserContext ctx = requireAuth();
-        return postRepository.findByUserId(ctx.userId()).stream()
-                .map(p -> toPostVo(p, ctx.userId()))
-                .toList();
+        return toPostVos(postRepository.findByUserId(ctx.userId()), ctx.userId());
     }
 
     @Transactional(readOnly = true)
     public List<CommunityPostVo> listMyFavorites() {
         UserContext ctx = requireAuth();
-        return favoriteRepository.findByUserId(ctx.userId()).stream()
-                .map(f -> postRepository.findById(f.getPostId()).orElse(null))
-                .filter(Objects::nonNull)
-                .map(p -> toPostVo(p, ctx.userId()))
-                .toList();
+        List<Long> postIds = favoriteRepository.findByUserId(ctx.userId()).stream()
+                .map(CommunityFavorite::getPostId).toList();
+        Map<Long, CommunityPost> byId = postRepository.findByIds(postIds).stream()
+                .collect(Collectors.toMap(CommunityPost::getId, p -> p));
+        return toPostVos(postIds.stream().map(byId::get).filter(Objects::nonNull).toList(), ctx.userId());
     }
 
     @Transactional
     public CommunityPostVo getPost(Long id) {
         Long currentUserId = currentUserIdOrNull();
-        CommunityPost post = loadPost(id);
-        // 增加浏览量
-        CommunityPost viewed = postRepository.save(post.incrementViewCount());
+        loadPost(id);
+        postRepository.incrementViewCount(id);
+        CommunityPost viewed = loadPost(id);
         return toPostVo(viewed, currentUserId);
     }
 
@@ -129,7 +121,7 @@ public class CommunityAppService {
         CommunityComment saved = commentRepository.save(comment);
 
         // 增加帖子评论数
-        postRepository.save(post.withCommentCountDelta(1));
+        postRepository.adjustCommentCount(postId, 1);
 
         String authorEmail = userEmail(ctx.userId()).orElse("");
         boolean likedByMe = false;
@@ -144,18 +136,24 @@ public class CommunityAppService {
         Map<Long, List<CommunityComment>> byParent = all.stream()
                 .filter(c -> c.getParentId() != null)
                 .collect(Collectors.groupingBy(CommunityComment::getParentId));
+        Set<Long> likedCommentIds = currentUserId == null ? Set.of()
+                : likeRepository.findExistingTargets(currentUserId,
+                        all.stream().map(CommunityComment::getId).toList(), LikeTargetType.COMMENT);
+        Map<Long, UserDirectory.UserSummary> users = userDirectory.findByIds(
+                all.stream().map(CommunityComment::getUserId).distinct().toList());
+        Map<Long, String> authorEmails = users.values().stream()
+                .collect(Collectors.toMap(UserDirectory.UserSummary::id,
+                        user -> user.email() != null ? user.email() : ""));
 
         return all.stream()
                 .filter(c -> c.getParentId() == null)
                 .map(c -> {
-                    String authorEmail = userEmail(c.getUserId()).orElse("");
-                    boolean likedByMe = currentUserId != null
-                            && likeRepository.exists(currentUserId, c.getId(), LikeTargetType.COMMENT);
+                    String authorEmail = authorEmails.getOrDefault(c.getUserId(), "");
+                    boolean likedByMe = likedCommentIds.contains(c.getId());
                     List<CommunityCommentVo> replies = byParent.getOrDefault(c.getId(), List.of()).stream()
                             .map(r -> {
-                                String replyEmail = userEmail(r.getUserId()).orElse("");
-                                boolean replyLiked = currentUserId != null
-                                        && likeRepository.exists(currentUserId, r.getId(), LikeTargetType.COMMENT);
+                                String replyEmail = authorEmails.getOrDefault(r.getUserId(), "");
+                                boolean replyLiked = likedCommentIds.contains(r.getId());
                                 return CommunityCommentVo.from(r, replyEmail, replyLiked, List.of());
                             })
                             .toList();
@@ -174,8 +172,7 @@ public class CommunityAppService {
         }
         commentRepository.deleteById(commentId);
         // 减少帖子评论数
-        postRepository.findById(comment.getPostId()).ifPresent(post ->
-                postRepository.save(post.withCommentCountDelta(-1)));
+        postRepository.adjustCommentCount(comment.getPostId(), -1);
     }
 
     // ========== 点赞 ==========
@@ -187,11 +184,11 @@ public class CommunityAppService {
         boolean exists = likeRepository.exists(ctx.userId(), postId, LikeTargetType.POST);
         if (exists) {
             likeRepository.delete(ctx.userId(), postId, LikeTargetType.POST);
-            postRepository.save(post.withLikeCountDelta(-1));
+            postRepository.adjustLikeCount(postId, -1);
             return false;
         } else {
             likeRepository.save(CommunityLike.create(ctx.userId(), postId, LikeTargetType.POST));
-            postRepository.save(post.withLikeCountDelta(1));
+            postRepository.adjustLikeCount(postId, 1);
             return true;
         }
     }
@@ -204,11 +201,11 @@ public class CommunityAppService {
         boolean exists = likeRepository.exists(ctx.userId(), commentId, LikeTargetType.COMMENT);
         if (exists) {
             likeRepository.delete(ctx.userId(), commentId, LikeTargetType.COMMENT);
-            commentRepository.save(comment.withLikeCountDelta(-1));
+            commentRepository.adjustLikeCount(commentId, -1);
             return false;
         } else {
             likeRepository.save(CommunityLike.create(ctx.userId(), commentId, LikeTargetType.COMMENT));
-            commentRepository.save(comment.withLikeCountDelta(1));
+            commentRepository.adjustLikeCount(commentId, 1);
             return true;
         }
     }
@@ -222,11 +219,11 @@ public class CommunityAppService {
         boolean exists = favoriteRepository.exists(ctx.userId(), postId);
         if (exists) {
             favoriteRepository.delete(ctx.userId(), postId);
-            postRepository.save(post.withFavoriteCountDelta(-1));
+            postRepository.adjustFavoriteCount(postId, -1);
             return false;
         } else {
             favoriteRepository.save(CommunityFavorite.create(ctx.userId(), postId));
-            postRepository.save(post.withFavoriteCountDelta(1));
+            postRepository.adjustFavoriteCount(postId, 1);
             return true;
         }
     }
@@ -240,6 +237,24 @@ public class CommunityAppService {
         boolean favoritedByMe = currentUserId != null
                 && favoriteRepository.exists(currentUserId, post.getId());
         return CommunityPostVo.from(post, authorEmail, likedByMe, favoritedByMe);
+    }
+
+    private List<CommunityPostVo> toPostVos(List<CommunityPost> posts, Long currentUserId) {
+        if (posts.isEmpty()) return List.of();
+        List<Long> postIds = posts.stream().map(CommunityPost::getId).toList();
+        Set<Long> liked = currentUserId == null ? Set.of()
+                : likeRepository.findExistingTargets(currentUserId, postIds, LikeTargetType.POST);
+        Set<Long> favorited = currentUserId == null ? Set.of()
+                : favoriteRepository.findExistingPosts(currentUserId, postIds);
+        Map<Long, String> authors = userDirectory.findByIds(
+                        posts.stream().map(CommunityPost::getUserId).distinct().toList())
+                .values().stream().collect(Collectors.toMap(UserDirectory.UserSummary::id,
+                        user -> user.email() != null ? user.email() : ""));
+        return posts.stream()
+                .map(post -> CommunityPostVo.from(post,
+                        authors.getOrDefault(post.getUserId(), ""),
+                        liked.contains(post.getId()), favorited.contains(post.getId())))
+                .toList();
     }
 
     private CommunityPost loadPost(Long id) {

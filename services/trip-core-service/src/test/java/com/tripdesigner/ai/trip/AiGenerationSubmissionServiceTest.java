@@ -51,6 +51,7 @@ class AiGenerationSubmissionServiceTest {
         assertEquals("req-1", task.getValue().getMessageId());
         assertEquals(101L, task.getValue().getSessionId());
         verify(submissionRepository).save(any(AiGenerationSubmission.class));
+        verify(submissionRepository).lockRequestId("req-1");
     }
 
     @Test

@@ -94,21 +94,21 @@ class AuthAppServiceTest {
                 User.builder().id(2L).email("a@b.com").status(UserStatus_ACTIVE()).build()));
         String oldRefresh = jwt.generateRefreshToken(1L);
         // 模拟 Redis 中存在该 token
-        when(refreshRepo.findHash(eq(1L), anyString()))
-                .thenReturn(Optional.of(RefreshToken.hash(oldRefresh)));
+        when(refreshRepo.consume(eq(1L), anyString(), eq(RefreshToken.hash(oldRefresh))))
+                .thenReturn(true);
 
         TokenResponse t = service.refresh(oldRefresh);
 
         assertNotNull(t.getRefreshToken());
         assertNotEquals(oldRefresh, t.getRefreshToken());
-        verify(refreshRepo).revoke(eq(1L), anyString());
+        verify(refreshRepo).consume(eq(1L), anyString(), eq(RefreshToken.hash(oldRefresh)));
         verify(refreshRepo, times(1)).save(any(), anyLong());
     }
 
     @Test
     void refresh_revoked_token_throws() {
         String oldRefresh = jwt.generateRefreshToken(1L);
-        when(refreshRepo.findHash(eq(1L), anyString())).thenReturn(Optional.empty());
+        when(refreshRepo.consume(eq(1L), anyString(), anyString())).thenReturn(false);
         BizException ex = assertThrows(BizException.class, () -> service.refresh(oldRefresh));
         assertEquals(ResultCode.AUTH_REFRESH_REVOKED, ex.getResultCode());
     }

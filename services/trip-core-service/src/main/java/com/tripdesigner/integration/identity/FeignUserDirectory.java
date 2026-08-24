@@ -8,6 +8,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
+import java.util.Collection;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Component
 @ConditionalOnProperty(prefix = "trip.clients.identity", name = "remote", havingValue = "true")
@@ -32,5 +35,16 @@ public class FeignUserDirectory implements UserDirectory {
         }
         return Optional.of(new UserSummary(
                 user.getId(), user.getEmail(), user.getNickname(), user.getStatus()));
+    }
+
+    @Override
+    public Map<Long, UserSummary> findByIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) return Map.of();
+        Result<java.util.List<UserVo>> result = identityUserClient.findByIds(
+                userIds.stream().distinct().toList(), internalToken);
+        java.util.List<UserVo> users = result.getCode() == 0 ? result.getData() : null;
+        if (users == null) return Map.of();
+        return users.stream().collect(Collectors.toMap(UserVo::getId,
+                user -> new UserSummary(user.getId(), user.getEmail(), user.getNickname(), user.getStatus())));
     }
 }

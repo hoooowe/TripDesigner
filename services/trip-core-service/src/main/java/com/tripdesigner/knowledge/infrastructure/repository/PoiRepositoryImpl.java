@@ -1,6 +1,7 @@
 package com.tripdesigner.knowledge.infrastructure.repository;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,6 +46,24 @@ public class PoiRepositoryImpl implements PoiRepository {
         return mapper.selectList(
                         Wrappers.<PoiPO>lambdaQuery().eq(PoiPO::getCategory, category))
                 .stream().map(this::fromPO).toList();
+    }
+
+    @Override
+    public List<Poi> findPage(Long cityId, String category, int page, int size) {
+        var query = Wrappers.<PoiPO>lambdaQuery()
+                .eq(cityId != null, PoiPO::getCityId, cityId)
+                .eq(category != null && !category.isBlank(), PoiPO::getCategory, category)
+                .orderByDesc(PoiPO::getRating)
+                .orderByAsc(PoiPO::getName);
+        return mapper.selectPage(new Page<>(page + 1L, size), query)
+                .getRecords().stream().map(this::fromPO).toList();
+    }
+
+    @Override
+    public long count(Long cityId, String category) {
+        return mapper.selectCount(Wrappers.<PoiPO>lambdaQuery()
+                .eq(cityId != null, PoiPO::getCityId, cityId)
+                .eq(category != null && !category.isBlank(), PoiPO::getCategory, category));
     }
 
     @Override

@@ -5,11 +5,12 @@ import com.tripdesigner.common.response.ResultCode;
 import com.tripdesigner.common.security.UserContext;
 import com.tripdesigner.common.security.UserContextHolder;
 import com.tripdesigner.statistics.api.vo.TripStatisticsVo;
-import com.tripdesigner.trip.api.vo.TripActivityVo;
-import com.tripdesigner.trip.api.vo.TripDayVo;
-import com.tripdesigner.trip.api.vo.TripDetailVo;
 import com.tripdesigner.trip.api.vo.TripVo;
 import com.tripdesigner.trip.application.TripAppService;
+import com.tripdesigner.trip.domain.TripActivity;
+import com.tripdesigner.trip.domain.TripActivityRepository;
+import com.tripdesigner.trip.domain.TripDay;
+import com.tripdesigner.trip.domain.TripDayRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -33,6 +34,8 @@ import java.util.stream.Collectors;
 public class StatisticsService {
 
     private final TripAppService tripAppService;
+    private final TripDayRepository tripDayRepository;
+    private final TripActivityRepository tripActivityRepository;
 
     @Transactional(readOnly = true)
     public TripStatisticsVo getStatistics() {
@@ -64,23 +67,20 @@ public class StatisticsService {
                 })
                 .toList();
 
-        // 活动类别分布：遍历每个行程的每日活动
+        // 一次批量加载全部日程和活动，避免逐行程、逐日 N+1 查询。
         Map<String, Integer> categoryCounts = new HashMap<>();
         Map<String, Integer> monthlyCounts = new TreeMap<>();
-        for (TripVo tripVo : trips) {
-            try {
-                TripDetailVo detail = tripAppService.getDetailForUser(tripVo.getId(), ctx.userId());
-                for (TripDayVo day : detail.getDays()) {
-                    for (TripActivityVo activity : day.getActivities()) {
-                        String category = activity.getCategory() != null && !activity.getCategory().isBlank()
-                                ? activity.getCategory() : "其他";
-                        categoryCounts.merge(category, 1, Integer::sum);
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("[Statistics] Failed to load trip detail {}: {}", tripVo.getId(), e.getMessage());
-            }
+        List<TripDay> allDays = tripDayRepository.findByTripIds(
+                trips.stream().map(TripVo::getId).toList());
+        List<TripActivity> allActivities = tripActivityRepository.findByTripDayIds(
+                allDays.stream().map(TripDay::getId).toList());
+        for (TripActivity activity : allActivities) {
+            String category = activity.getCategory() != null && !activity.getCategory().isBlank()
+                    ? activity.getCategory() : "其他";
+            categoryCounts.merge(category, 1, Integer::sum);
+        }
 
+        for (TripVo tripVo : trips) {
             // 月度统计
             if (tripVo.getStartDate() != null) {
                 String month = tripVo.getStartDate().format(DateTimeFormatter.ofPattern("yyyy-MM"));

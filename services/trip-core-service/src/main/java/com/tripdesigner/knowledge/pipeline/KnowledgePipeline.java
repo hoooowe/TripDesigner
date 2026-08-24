@@ -1,6 +1,6 @@
 package com.tripdesigner.knowledge.pipeline;
 
-import com.tripdesigner.ai.rag.RagService;
+import com.tripdesigner.knowledge.application.KnowledgeVectorWriter;
 import com.tripdesigner.knowledge.chunker.Chunker;
 import com.tripdesigner.knowledge.cleaner.DataCleaner;
 import com.tripdesigner.knowledge.crawler.DataCrawler;
@@ -14,7 +14,6 @@ import org.springframework.stereotype.Service;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 知识库流水线编排器。
@@ -35,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>{@link #processEntity} — 重新分块和向量化已有实体内容</li>
  * </ul>
  *
- * <p>向量化与存储使用 {@link RagService}（封装 Spring AI VectorStore + EmbeddingModel）。
+ * <p>向量化与存储使用 {@link KnowledgeVectorWriter}，统一写入 kb_knowledge_chunks。
  * 每个分块存储时携带元数据：doc_type、source、entity_type、entity_id、chunk_type、chunk_index。
  */
 @Slf4j
@@ -48,7 +47,7 @@ public class KnowledgePipeline {
     private final DataCleaner cleaner;
     private final EntityResolver entityResolver;
     private final Chunker chunker;
-    private final RagService ragService;
+    private final KnowledgeVectorWriter vectorWriter;
 
     /**
      * 处理爬虫返回的原始数据，走完整流水线：解析 → 清洗 → 实体解析 → 分块 → 向量化 → 存储。
@@ -59,7 +58,7 @@ public class KnowledgePipeline {
      *   <li>用 {@link DataCleaner} 清洗文本内容</li>
      *   <li>用 {@link EntityResolver} 解析城市/国家实体 ID</li>
      *   <li>用 {@link Chunker} 进行语义分块</li>
-     *   <li>对每个分块调用 {@link RagService#index} 向量化并存储</li>
+ *   <li>对每个分块调用 {@link KnowledgeVectorWriter} 向量化并存储</li>
      * </ol>
      *
      * @param source  知识源记录（含 sourceType、entityType、entityId 等）
@@ -72,7 +71,7 @@ public class KnowledgePipeline {
             return 0;
         }
 
-        AtomicInteger totalIndexed = new AtomicInteger(0);
+        int totalIndexed = 0;
         String sourceType = source.getSourceType() != null ? source.getSourceType() : "UNKNOWN";
 
         for (Map<String, Object> item : rawData) {
@@ -106,12 +105,12 @@ public class KnowledgePipeline {
                 String entityType = source.getEntityType() != null ? source.getEntityType() : sourceType;
                 List<Chunker.ChunkResult> chunks = chunker.chunk(cleanedText, title, entityType, entityId);
 
-                // 6. 向量化并存储
+                // 6. 向量化并写入统一知识分块表
+                List<Map<String, Object>> metadataList = new java.util.ArrayList<>(chunks.size());
                 for (Chunker.ChunkResult chunk : chunks) {
-                    Map<String, Object> metadata = buildMetadata(source, parsed, chunk, entityId);
-                    ragService.index(chunk.content(), metadata);
-                    totalIndexed.incrementAndGet();
+                    metadataList.add(buildMetadata(source, parsed, chunk, entityId));
                 }
+                totalIndexed += vectorWriter.append(entityType, entityId, sourceType, chunks, metadataList);
 
                 log.debug("[KnowledgePipeline] Processed item: title={}, chunks={}",
                         title, chunks.size());
@@ -122,8 +121,8 @@ public class KnowledgePipeline {
         }
 
         log.info("[KnowledgePipeline] Processed {} items from source {}, indexed {} chunks",
-                rawData.size(), source.getSourceType(), totalIndexed.get());
-        return totalIndexed.get();
+                rawData.size(), source.getSourceType(), totalIndexed);
+        return totalIndexed;
     }
 
     /**
@@ -142,40 +141,34 @@ public class KnowledgePipeline {
             return 0;
         }
 
-        try {
-            // 1. 清洗文本
-            String cleanedText = cleaner.clean(content);
-            if (cleanedText.isBlank()) {
-                return 0;
-            }
-
-            // 2. 分块
-            String title = entityType + ":" + entityId;
-            List<Chunker.ChunkResult> chunks = chunker.chunk(cleanedText, title, entityType, entityId);
-
-            // 3. 向量化并存储
-            int indexed = 0;
-            for (Chunker.ChunkResult chunk : chunks) {
-                Map<String, Object> metadata = new HashMap<>();
-                metadata.put("doc_type", "KNOWLEDGE");
-                metadata.put("entity_type", entityType);
-                metadata.put("entity_id", entityId != null ? entityId : -1);
-                metadata.put("chunk_type", chunk.chunkType());
-                metadata.put("chunk_index", chunk.chunkIndex());
-                metadata.put("source", "ENTITY_UPDATE");
-
-                ragService.index(chunk.content(), metadata);
-                indexed++;
-            }
-
-            log.info("[KnowledgePipeline] Re-indexed entity {}/{}: {} chunks",
-                    entityType, entityId, indexed);
-            return indexed;
-        } catch (Exception e) {
-            log.warn("[KnowledgePipeline] Failed to process entity {}/{}: {}",
-                    entityType, entityId, e.getMessage());
+        // 1. 清洗文本
+        String cleanedText = cleaner.clean(content);
+        if (cleanedText.isBlank()) {
             return 0;
         }
+
+        // 2. 分块
+        String title = entityType + ":" + entityId;
+        List<Chunker.ChunkResult> chunks = chunker.chunk(cleanedText, title, entityType, entityId);
+
+        // 3. 先完成全部向量化，再在短事务中原子替换实体分块
+        List<Map<String, Object>> metadataList = new java.util.ArrayList<>(chunks.size());
+        for (Chunker.ChunkResult chunk : chunks) {
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("doc_type", "KNOWLEDGE");
+            metadata.put("entity_type", entityType);
+            metadata.put("entity_id", entityId != null ? entityId : -1);
+            metadata.put("chunk_type", chunk.chunkType());
+            metadata.put("chunk_index", chunk.chunkIndex());
+            metadata.put("source", "ENTITY_UPDATE");
+            metadataList.add(metadata);
+        }
+        int indexed = vectorWriter.replaceEntity(
+                entityType, entityId, "ENTITY_UPDATE", chunks, metadataList);
+
+        log.info("[KnowledgePipeline] Re-indexed entity {}/{}: {} chunks",
+                entityType, entityId, indexed);
+        return indexed;
     }
 
     /**

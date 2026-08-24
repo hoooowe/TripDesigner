@@ -1,11 +1,16 @@
 package com.tripdesigner.team.infrastructure;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.tripdesigner.common.exception.BizException;
+import com.tripdesigner.common.response.ResultCode;
 import com.tripdesigner.team.domain.*;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Collection;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Repository
 public class TeamApplicationRepositoryImpl implements TeamApplicationRepository {
@@ -22,7 +27,9 @@ public class TeamApplicationRepositoryImpl implements TeamApplicationRepository 
         if (po.getId() == null) {
             mapper.insert(po);
         } else {
-            mapper.updateById(po);
+            if (mapper.updateById(po) != 1) {
+                throw new BizException(ResultCode.COMMON_BAD_REQUEST, "application was modified concurrently");
+            }
         }
         return fromPO(po);
     }
@@ -59,6 +66,15 @@ public class TeamApplicationRepositoryImpl implements TeamApplicationRepository 
     @Override
     public void deleteById(Long id) {
         mapper.deleteById(id);
+    }
+
+    @Override
+    public Set<Long> findAppliedTeamIds(Long applicantId, Collection<Long> teamIds) {
+        if (applicantId == null || teamIds == null || teamIds.isEmpty()) return Set.of();
+        return mapper.selectList(Wrappers.<TeamApplicationPO>lambdaQuery()
+                        .eq(TeamApplicationPO::getApplicantId, applicantId)
+                        .in(TeamApplicationPO::getTeamId, teamIds))
+                .stream().map(TeamApplicationPO::getTeamId).collect(Collectors.toSet());
     }
 
     private TeamApplicationPO toPO(TeamApplication a) {

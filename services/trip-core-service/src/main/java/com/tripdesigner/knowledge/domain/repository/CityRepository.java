@@ -18,6 +18,8 @@ public interface CityRepository {
 
     /** 按国家 ID 查询城市列表 */
     List<City> findByCountryId(Long countryId);
+    List<City> findPage(Long countryId, int page, int size);
+    long count(Long countryId);
 
     /** 按名称查询城市列表 */
     List<City> findByName(String name);

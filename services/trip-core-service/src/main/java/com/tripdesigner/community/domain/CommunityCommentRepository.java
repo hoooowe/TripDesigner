@@ -8,4 +8,5 @@ public interface CommunityCommentRepository {
     Optional<CommunityComment> findById(Long id);
     List<CommunityComment> findByPostId(Long postId);
     void deleteById(Long id);
+    void adjustLikeCount(Long id, int delta);
 }

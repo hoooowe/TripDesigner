@@ -10,6 +10,8 @@ import java.util.Optional;
 public interface RefreshTokenRepository {
     void save(RefreshToken token, long ttlSeconds);
     Optional<String> findHash(Long userId, String tokenId);
+    /** Atomically verifies and removes a one-time refresh token. */
+    boolean consume(Long userId, String tokenId, String expectedHash);
     void revoke(Long userId, String tokenId);
     boolean exists(Long userId, String tokenId);
 }

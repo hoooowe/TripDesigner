@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tripdesigner.common.exception.BizException;
+import com.tripdesigner.common.response.ResultCode;
 import com.tripdesigner.team.domain.*;
 import org.springframework.stereotype.Repository;
 
@@ -31,7 +33,9 @@ public class TravelTeamRepositoryImpl implements TravelTeamRepository {
         if (po.getId() == null) {
             mapper.insert(po);
         } else {
-            mapper.updateById(po);
+            if (mapper.updateById(po) != 1) {
+                throw new BizException(ResultCode.COMMON_BAD_REQUEST, "team was modified concurrently");
+            }
         }
         return fromPO(po);
     }
@@ -39,6 +43,12 @@ public class TravelTeamRepositoryImpl implements TravelTeamRepository {
     @Override
     public Optional<TravelTeam> findById(Long id) {
         return Optional.ofNullable(mapper.selectById(id)).map(this::fromPO);
+    }
+
+    @Override
+    public List<TravelTeam> findByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        return mapper.selectBatchIds(ids).stream().map(this::fromPO).toList();
     }
 
     @Override
@@ -51,11 +61,27 @@ public class TravelTeamRepositoryImpl implements TravelTeamRepository {
     }
 
     @Override
+    public long countOpen() {
+        return mapper.selectCount(Wrappers.<TravelTeamPO>lambdaQuery()
+                .eq(TravelTeamPO::getStatus, TeamStatus.OPEN.name()));
+    }
+
+    @Override
     public List<TravelTeam> findByCreator(Long userId) {
         return mapper.selectList(Wrappers.<TravelTeamPO>lambdaQuery()
                         .eq(TravelTeamPO::getCreatorId, userId)
                         .orderByDesc(TravelTeamPO::getCreatedAt))
                 .stream().map(this::fromPO).toList();
+    }
+
+    @Override
+    public boolean reserveMemberSlot(Long teamId) {
+        return mapper.reserveMemberSlot(teamId) == 1;
+    }
+
+    @Override
+    public void releaseMemberSlot(Long teamId) {
+        mapper.releaseMemberSlot(teamId);
     }
 
     @Override

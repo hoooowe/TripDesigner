@@ -21,6 +21,8 @@ public interface PoiRepository {
 
     /** 按分类查询景点列表 */
     List<Poi> findByCategory(String category);
+    List<Poi> findPage(Long cityId, String category, int page, int size);
+    long count(Long cityId, String category);
 
     /** 保存（新增或更新） */
     Poi save(Poi poi);

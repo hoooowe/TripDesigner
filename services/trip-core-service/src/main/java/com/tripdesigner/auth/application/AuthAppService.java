@@ -92,15 +92,10 @@ public class AuthAppService {
         // tokenId 始终使用 refresh token 哈希前缀，不依赖 JWT jti
         String tokenId = RefreshToken.hash(refreshToken).substring(0, 16);
 
-        String stored = refreshRepo.findHash(userId, tokenId)
-                .orElseThrow(() -> new BizException(ResultCode.AUTH_REFRESH_REVOKED));
-        if (!stored.equals(RefreshToken.hash(refreshToken))) {
-            // token 内容与存储不符：可能被盗用，吊销
-            refreshRepo.revoke(userId, tokenId);
+        String tokenHash = RefreshToken.hash(refreshToken);
+        if (!refreshRepo.consume(userId, tokenId, tokenHash)) {
             throw new BizException(ResultCode.AUTH_REFRESH_REVOKED);
         }
-        // 轮换：删旧
-        refreshRepo.revoke(userId, tokenId);
 
         User user = userRepo.findById(userId)
                 .orElseThrow(() -> new BizException(ResultCode.USER_NOT_FOUND));

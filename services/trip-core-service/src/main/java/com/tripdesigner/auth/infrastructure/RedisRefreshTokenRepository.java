@@ -9,6 +9,7 @@ package com.tripdesigner.auth.infrastructure;
 import com.tripdesigner.auth.domain.RefreshToken;
 import com.tripdesigner.auth.domain.RefreshTokenRepository;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Repository;
 
 import java.time.Duration;
@@ -17,6 +18,14 @@ import java.util.Optional;
 @Repository
 public class RedisRefreshTokenRepository implements RefreshTokenRepository {
     private static final String KEY_PREFIX = "auth:refresh:";
+    private static final DefaultRedisScript<Long> CONSUME_SCRIPT = new DefaultRedisScript<>("""
+            local value = redis.call('GET', KEYS[1])
+            if value == ARGV[1] then
+              redis.call('DEL', KEYS[1])
+              return 1
+            end
+            return 0
+            """, Long.class);
     private final StringRedisTemplate redis;
 
     public RedisRefreshTokenRepository(StringRedisTemplate redis) { this.redis = redis; }
@@ -34,6 +43,12 @@ public class RedisRefreshTokenRepository implements RefreshTokenRepository {
     @Override
     public Optional<String> findHash(Long userId, String tokenId) {
         return Optional.ofNullable(redis.opsForValue().get(key(userId, tokenId)));
+    }
+
+    @Override
+    public boolean consume(Long userId, String tokenId, String expectedHash) {
+        Long consumed = redis.execute(CONSUME_SCRIPT, java.util.List.of(key(userId, tokenId)), expectedHash);
+        return Long.valueOf(1L).equals(consumed);
     }
 
     @Override

@@ -36,6 +36,7 @@ public class AiGenerationSubmissionService {
             Long conversationId,
             String prompt,
             String requestId) {
+        submissionRepository.lockRequestId(requestId);
         AiGenerationSubmission existing = submissionRepository.findByRequestId(requestId)
                 .orElse(null);
         if (existing != null) {

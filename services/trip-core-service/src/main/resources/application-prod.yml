@@ -21,6 +21,8 @@ jwt:
   secret: ${JWT_SECRET}
 
 trip:
+  internal:
+    token: ${INTERNAL_SERVICE_TOKEN}
   messaging:
     result-fanout:
       enabled: true

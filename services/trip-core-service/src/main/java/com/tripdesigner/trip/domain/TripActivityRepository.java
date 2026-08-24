@@ -14,5 +14,6 @@ public interface TripActivityRepository {
     TripActivity save(TripActivity activity);
     Optional<TripActivity> findById(Long id);
     List<TripActivity> findByTripDayId(Long tripDayId);
+    List<TripActivity> findByTripDayIds(List<Long> tripDayIds);
     void deleteById(Long id);
 }

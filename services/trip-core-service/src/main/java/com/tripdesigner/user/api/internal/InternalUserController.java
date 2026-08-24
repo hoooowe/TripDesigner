@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestParam;
+import java.util.List;
 
 @RestController
 @RequestMapping("/internal/users")
@@ -27,5 +29,13 @@ public class InternalUserController {
             @RequestHeader(value = "X-Internal-Token", required = false) String internalToken) {
         authenticator.verify(internalToken);
         return Result.success(userAppService.findById(userId));
+    }
+
+    @GetMapping
+    public Result<List<UserVo>> findByIds(
+            @RequestParam List<Long> ids,
+            @RequestHeader(value = "X-Internal-Token", required = false) String internalToken) {
+        authenticator.verify(internalToken);
+        return Result.success(userAppService.findByIds(ids));
     }
 }

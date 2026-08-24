@@ -7,6 +7,9 @@ import com.tripdesigner.community.domain.LikeTargetType;
 import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
+import java.util.Collection;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Repository
 public class CommunityLikeRepositoryImpl implements CommunityLikeRepository {
@@ -47,6 +50,16 @@ public class CommunityLikeRepositoryImpl implements CommunityLikeRepository {
                 .eq(CommunityLikePO::getUserId, userId)
                 .eq(CommunityLikePO::getTargetId, targetId)
                 .eq(CommunityLikePO::getTargetType, targetType.name()));
+    }
+
+    @Override
+    public Set<Long> findExistingTargets(Long userId, Collection<Long> targetIds, LikeTargetType targetType) {
+        if (userId == null || targetIds == null || targetIds.isEmpty()) return Set.of();
+        return mapper.selectList(Wrappers.<CommunityLikePO>lambdaQuery()
+                        .eq(CommunityLikePO::getUserId, userId)
+                        .eq(CommunityLikePO::getTargetType, targetType.name())
+                        .in(CommunityLikePO::getTargetId, targetIds))
+                .stream().map(CommunityLikePO::getTargetId).collect(Collectors.toSet());
     }
 
     private CommunityLikePO toPO(CommunityLike l) {

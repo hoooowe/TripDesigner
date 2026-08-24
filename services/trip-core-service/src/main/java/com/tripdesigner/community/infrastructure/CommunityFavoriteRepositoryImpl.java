@@ -7,6 +7,9 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Collection;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Repository
 public class CommunityFavoriteRepositoryImpl implements CommunityFavoriteRepository {
@@ -52,6 +55,15 @@ public class CommunityFavoriteRepositoryImpl implements CommunityFavoriteReposit
         return mapper.exists(Wrappers.<CommunityFavoritePO>lambdaQuery()
                 .eq(CommunityFavoritePO::getUserId, userId)
                 .eq(CommunityFavoritePO::getPostId, postId));
+    }
+
+    @Override
+    public Set<Long> findExistingPosts(Long userId, Collection<Long> postIds) {
+        if (userId == null || postIds == null || postIds.isEmpty()) return Set.of();
+        return mapper.selectList(Wrappers.<CommunityFavoritePO>lambdaQuery()
+                        .eq(CommunityFavoritePO::getUserId, userId)
+                        .in(CommunityFavoritePO::getPostId, postIds))
+                .stream().map(CommunityFavoritePO::getPostId).collect(Collectors.toSet());
     }
 
     private CommunityFavoritePO toPO(CommunityFavorite f) {

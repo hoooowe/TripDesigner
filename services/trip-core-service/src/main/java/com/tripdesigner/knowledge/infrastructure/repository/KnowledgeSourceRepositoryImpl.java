@@ -56,6 +56,19 @@ public class KnowledgeSourceRepositoryImpl implements KnowledgeSourceRepository 
                 .stream().map(this::fromPO).toList();
     }
 
+    @Override
+    public List<KnowledgeSource> findSyncCandidates(int limit, int maxRetries) {
+        return mapper.selectList(
+                        Wrappers.<KnowledgeSourcePO>lambdaQuery()
+                                .and(q -> q.in(KnowledgeSourcePO::getStatus, "PENDING", "SUCCESS")
+                                        .or(failed -> failed.eq(KnowledgeSourcePO::getStatus, "FAILED")
+                                                .and(retry -> retry.isNull(KnowledgeSourcePO::getRetryCount)
+                                                        .or().lt(KnowledgeSourcePO::getRetryCount, maxRetries))))
+                                .orderByAsc(KnowledgeSourcePO::getUpdatedAt)
+                                .last("LIMIT " + limit))
+                .stream().map(this::fromPO).toList();
+    }
+
     private KnowledgeSourcePO toPO(KnowledgeSource s) {
         KnowledgeSourcePO po = new KnowledgeSourcePO();
         po.setId(s.getId());

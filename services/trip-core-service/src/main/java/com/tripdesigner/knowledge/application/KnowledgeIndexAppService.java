@@ -42,7 +42,6 @@ public class KnowledgeIndexAppService {
      * @param content    待索引的文本内容
      * @return 已索引的知识块数量
      */
-    @Transactional
     public int indexEntity(String entityType, Long entityId, String content) {
         if (content == null || content.isBlank()) {
             log.debug("[KnowledgeIndexAppService] Skip indexing empty content: entityType={}, entityId={}",

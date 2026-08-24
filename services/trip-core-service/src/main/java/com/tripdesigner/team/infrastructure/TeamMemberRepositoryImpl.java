@@ -6,6 +6,9 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Collection;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Repository
 public class TeamMemberRepositoryImpl implements TeamMemberRepository {
@@ -62,6 +65,15 @@ public class TeamMemberRepositoryImpl implements TeamMemberRepository {
     public int countByTeamId(Long teamId) {
         return Math.toIntExact(mapper.selectCount(Wrappers.<TeamMemberPO>lambdaQuery()
                 .eq(TeamMemberPO::getTeamId, teamId)));
+    }
+
+    @Override
+    public Set<Long> findTeamIdsByUser(Long userId, Collection<Long> teamIds) {
+        if (userId == null || teamIds == null || teamIds.isEmpty()) return Set.of();
+        return mapper.selectList(Wrappers.<TeamMemberPO>lambdaQuery()
+                        .eq(TeamMemberPO::getUserId, userId)
+                        .in(TeamMemberPO::getTeamId, teamIds))
+                .stream().map(TeamMemberPO::getTeamId).collect(Collectors.toSet());
     }
 
     private TeamMemberPO toPO(TeamMember m) {

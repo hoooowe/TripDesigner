@@ -25,6 +25,7 @@ public class TripActivityAppService {
     private final TripRepository tripRepo;
     private final TripDayRepository tripDayRepo;
     private final TripActivityRepository tripActivityRepo;
+    private final TripDetailCacheInvalidator cacheInvalidator;
 
     @Transactional(readOnly = true)
     public List<TripActivityVo> list(Long tripId, Long dayId) {
@@ -43,6 +44,7 @@ public class TripActivityAppService {
         TripActivity activity = TripActivity.create(dayId, req.getName(), req.getStartTime(),
                 req.getEndTime(), req.getCategory(), req.getPlace(), req.getNotes());
         TripActivity saved = tripActivityRepo.save(activity);
+        cacheInvalidator.evictAfterCommit(tripId);
         return TripActivityVo.from(saved);
     }
 
@@ -60,6 +62,7 @@ public class TripActivityAppService {
         TripActivity updated = activity.withUpdatedFields(req.getName(), req.getStartTime(),
                 req.getEndTime(), req.getCategory(), req.getPlace(), req.getNotes(), req.getSortOrder());
         TripActivity saved = tripActivityRepo.save(updated);
+        cacheInvalidator.evictAfterCommit(tripId);
         return TripActivityVo.from(saved);
     }
 
@@ -74,6 +77,7 @@ public class TripActivityAppService {
             throw new BizException(ResultCode.TRIP_ACTIVITY_NOT_FOUND);
         }
         tripActivityRepo.deleteById(activityId);
+        cacheInvalidator.evictAfterCommit(tripId);
     }
 
     private UserContext requireAuth() {

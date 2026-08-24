@@ -24,6 +24,7 @@ public interface CountryRepository {
 
     /** 查询全部 */
     List<Country> findAll();
+    List<Country> findPage(int page, int size);
 
     /** 保存（新增或更新） */
     Country save(Country country);

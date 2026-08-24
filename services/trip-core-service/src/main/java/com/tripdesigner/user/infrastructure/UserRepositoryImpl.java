@@ -12,6 +12,7 @@ import com.tripdesigner.user.domain.UserStatus;
 import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
+import java.util.List;
 
 @Repository
 public class UserRepositoryImpl implements UserRepository {
@@ -33,6 +34,12 @@ public class UserRepositoryImpl implements UserRepository {
     @Override
     public Optional<User> findById(Long id) {
         return Optional.ofNullable(mapper.selectById(id)).map(this::fromPO);
+    }
+
+    @Override
+    public List<User> findByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        return mapper.selectBatchIds(ids).stream().map(this::fromPO).toList();
     }
 
     @Override

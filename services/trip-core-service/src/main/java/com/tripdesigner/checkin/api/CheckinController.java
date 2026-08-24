@@ -53,6 +53,7 @@ public class CheckinController {
     @Operation(summary = "按行程列出签到")
     @GetMapping("/trip/{tripId}")
     public Result<List<TripCheckinVo>> listByTrip(@PathVariable Long tripId) {
+        requireAuth();
         return Result.success(checkinAppService.listByTrip(tripId));
     }
 

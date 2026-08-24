@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.tripdesigner.knowledge.infrastructure.po.KnowledgeChunkPO;
 import com.tripdesigner.knowledge.rag.SearchFilters;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -18,6 +19,21 @@ import java.util.Map;
  */
 @Mapper
 public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkPO> {
+
+    @Insert("""
+            INSERT INTO kb_knowledge_chunks
+                (entity_type, entity_id, chunk_type, chunk_index, title, content, content_hash,
+                 embedding, metadata, language, token_count, source, source_id,
+                 created_at, updated_at, version)
+            VALUES
+                (#{chunk.entityType}, #{chunk.entityId}, #{chunk.chunkType}, #{chunk.chunkIndex},
+                 #{chunk.title}, #{chunk.content}, #{chunk.contentHash}, CAST(#{embedding} AS vector),
+                 CAST(#{chunk.metadata} AS jsonb), #{chunk.language}, #{chunk.tokenCount},
+                 #{chunk.source}, #{chunk.sourceId}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+            ON CONFLICT (entity_type, entity_id, source, content_hash) DO NOTHING
+            """)
+    int insertWithEmbedding(@Param("chunk") KnowledgeChunkPO chunk,
+                            @Param("embedding") String embedding);
 
     /**
      * 按实体类型过滤的向量相似度检索（余弦距离）。
@@ -68,13 +84,13 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkPO> {
      */
     @Select({
             "<script>",
-            "SELECT *, ts_rank_cd(to_tsvector('english', content), plainto_tsquery('english', #{query})) AS distance ",
+            "SELECT *, ts_rank_cd(to_tsvector('simple', content), plainto_tsquery('simple', #{query})) AS distance ",
             "FROM kb_knowledge_chunks WHERE 1=1 ",
             "<if test=\"filters.entityType != null\">AND entity_type = #{filters.entityType}</if> ",
             "<if test=\"filters.cityId != null\">AND (metadata->>'city_id')::bigint = #{filters.cityId}</if> ",
             "<if test=\"filters.countryId != null\">AND (metadata->>'country_id')::bigint = #{filters.countryId}</if> ",
             "<if test=\"filters.category != null\">AND category = #{filters.category}</if> ",
-            "AND to_tsvector('english', content) <![CDATA[@@]]> plainto_tsquery('english', #{query}) ",
+            "AND to_tsvector('simple', content) <![CDATA[@@]]> plainto_tsquery('simple', #{query}) ",
             "ORDER BY distance DESC LIMIT #{filters.topK}",
             "</script>"
     })

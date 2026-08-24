@@ -25,11 +25,11 @@ import org.springframework.ai.image.ImagePrompt;
 import org.springframework.ai.image.ImageResponse;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.MediaType;
-import org.springframework.util.MimeTypeUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -55,6 +55,12 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class MultimodalAppService {
+
+    private static final Map<String, String> CONTENT_TYPE_EXTENSIONS = Map.of(
+            "image/jpeg", ".jpg",
+            "image/png", ".png",
+            "image/webp", ".webp",
+            "image/gif", ".gif");
 
     private final MultimodalUploadRepository repository;
     private final MultimodalProperties properties;
@@ -176,15 +182,48 @@ public class MultimodalAppService {
         if (!allowed) {
             throw new BizException(ResultCode.COMMON_BAD_REQUEST, "不支持的文件类型：" + contentType);
         }
+        validateImageSignature(file, contentType.toLowerCase());
     }
 
     private String generateStoredFilename(MultipartFile file) {
-        String original = file.getOriginalFilename();
-        String ext = "";
-        if (original != null && original.contains(".")) {
-            ext = original.substring(original.lastIndexOf('.'));
+        String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase();
+        String ext = CONTENT_TYPE_EXTENSIONS.get(contentType);
+        if (ext == null) {
+            throw new BizException(ResultCode.COMMON_BAD_REQUEST, "不支持的文件类型：" + contentType);
         }
         return UUID.randomUUID().toString().replace("-", "") + ext;
+    }
+
+    private void validateImageSignature(MultipartFile file, String contentType) {
+        try (InputStream input = file.getInputStream()) {
+            byte[] header = input.readNBytes(12);
+            boolean valid = switch (contentType) {
+                case "image/jpeg" -> startsWith(header, 0xFF, 0xD8, 0xFF);
+                case "image/png" -> startsWith(header, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A);
+                case "image/gif" -> startsWith(header, 'G', 'I', 'F', '8');
+                case "image/webp" -> header.length >= 12
+                        && startsWith(header, 'R', 'I', 'F', 'F')
+                        && header[8] == 'W' && header[9] == 'E' && header[10] == 'B' && header[11] == 'P';
+                default -> false;
+            };
+            if (!valid) {
+                throw new BizException(ResultCode.COMMON_BAD_REQUEST, "文件内容与声明的图片类型不匹配");
+            }
+        } catch (IOException e) {
+            throw new BizException(ResultCode.COMMON_BAD_REQUEST, "无法读取上传文件");
+        }
+    }
+
+    private boolean startsWith(byte[] bytes, int... expected) {
+        if (bytes.length < expected.length) {
+            return false;
+        }
+        for (int i = 0; i < expected.length; i++) {
+            if ((bytes[i] & 0xFF) != expected[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -233,7 +272,8 @@ public class MultimodalAppService {
         try {
             String response = chatClient.prompt()
                     .system(systemPrompt)
-                    .user(u -> u.text(userPrompt).media(MimeTypeUtils.IMAGE_JPEG, imageResource))
+                    .user(u -> u.text(userPrompt).media(
+                            MediaType.parseMediaType(upload.getContentType()), imageResource))
                     .call()
                     .content();
 

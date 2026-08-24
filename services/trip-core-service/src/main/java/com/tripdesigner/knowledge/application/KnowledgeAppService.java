@@ -172,14 +172,8 @@ public class KnowledgeAppService {
      */
     @Transactional(readOnly = true)
     public PageResult<CityVo> listCities(Long countryId, int page, int size) {
-        List<City> allCities = (countryId != null)
-                ? cityRepository.findByCountryId(countryId)
-                : List.of();
-
-        long total = allCities.size();
-        List<CityVo> records = allCities.stream()
-                .skip((long) page * size)
-                .limit(size)
+        long total = cityRepository.count(countryId);
+        List<CityVo> records = cityRepository.findPage(countryId, page, size).stream()
                 .map(this::toCityVo)
                 .collect(Collectors.toList());
         return new PageResult<>(page, size, total, records);
@@ -197,24 +191,8 @@ public class KnowledgeAppService {
      */
     @Transactional(readOnly = true)
     public PageResult<PoiVo> listPois(Long cityId, String category, int page, int size) {
-        List<Poi> allPois;
-        if (cityId != null) {
-            allPois = poiRepository.findByCityId(cityId);
-            if (category != null) {
-                allPois = allPois.stream()
-                        .filter(p -> category.equals(p.getCategory()))
-                        .collect(Collectors.toList());
-            }
-        } else if (category != null) {
-            allPois = poiRepository.findByCategory(category);
-        } else {
-            allPois = List.of();
-        }
-
-        long total = allPois.size();
-        List<PoiVo> records = allPois.stream()
-                .skip((long) page * size)
-                .limit(size)
+        long total = poiRepository.count(cityId, category);
+        List<PoiVo> records = poiRepository.findPage(cityId, category, page, size).stream()
                 .map(this::toPoiVo)
                 .collect(Collectors.toList());
         return new PageResult<>(page, size, total, records);

@@ -1,6 +1,7 @@
 package com.tripdesigner.knowledge.infrastructure.repository;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,6 +39,21 @@ public class CityRepositoryImpl implements CityRepository {
         return mapper.selectList(
                         Wrappers.<CityPO>lambdaQuery().eq(CityPO::getCountryId, countryId))
                 .stream().map(this::fromPO).toList();
+    }
+
+    @Override
+    public List<City> findPage(Long countryId, int page, int size) {
+        var query = Wrappers.<CityPO>lambdaQuery()
+                .eq(countryId != null, CityPO::getCountryId, countryId)
+                .orderByAsc(CityPO::getName);
+        return mapper.selectPage(new Page<>(page + 1L, size), query)
+                .getRecords().stream().map(this::fromPO).toList();
+    }
+
+    @Override
+    public long count(Long countryId) {
+        return mapper.selectCount(Wrappers.<CityPO>lambdaQuery()
+                .eq(countryId != null, CityPO::getCountryId, countryId));
     }
 
     @Override

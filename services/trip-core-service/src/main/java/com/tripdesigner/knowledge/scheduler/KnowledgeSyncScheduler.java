@@ -4,6 +4,7 @@ import com.tripdesigner.knowledge.crawler.DataCrawler;
 import com.tripdesigner.knowledge.domain.KnowledgeSource;
 import com.tripdesigner.knowledge.domain.repository.KnowledgeSourceRepository;
 import com.tripdesigner.knowledge.pipeline.KnowledgePipeline;
+import com.tripdesigner.common.scheduling.DistributedJobLeaseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -13,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.time.Instant;
+import java.util.UUID;
 
 /**
  * 知识库同步调度器。
@@ -69,6 +72,8 @@ public class KnowledgeSyncScheduler {
     private final KnowledgeSourceRepository sourceRepository;
     private final KnowledgePipeline pipeline;
     private final List<DataCrawler> crawlers;
+    private final DistributedJobLeaseService jobLeaseService;
+    private final String schedulerOwnerId = UUID.randomUUID().toString();
 
     /** 数据源名称 → 爬虫实例的映射（懒加载） */
     private Map<String, DataCrawler> crawlerMap;
@@ -94,6 +99,18 @@ public class KnowledgeSyncScheduler {
      */
     @Scheduled(cron = "${knowledge.scheduler.cron:0 0 2 * * ?}")
     public void syncKnowledge() {
+        if (!jobLeaseService.tryAcquire("knowledge-sync", schedulerOwnerId, 7200)) {
+            log.debug("[KnowledgeSyncScheduler] Another instance owns the knowledge sync lease");
+            return;
+        }
+        try {
+            doSyncKnowledge();
+        } finally {
+            jobLeaseService.release("knowledge-sync", schedulerOwnerId);
+        }
+    }
+
+    private void doSyncKnowledge() {
         log.info("[KnowledgeSyncScheduler] Starting knowledge sync");
 
         int totalProcessed = 0;
@@ -101,7 +118,7 @@ public class KnowledgeSyncScheduler {
         int totalFailed = 0;
 
         // 获取待同步的知识源
-        List<KnowledgeSource> pendingSources = sourceRepository.findPending(BATCH_SIZE);
+        List<KnowledgeSource> pendingSources = sourceRepository.findSyncCandidates(BATCH_SIZE, MAX_RETRIES);
 
         log.info("[KnowledgeSyncScheduler] Found {} pending sources", pendingSources.size());
 
@@ -114,7 +131,12 @@ public class KnowledgeSyncScheduler {
 
                 if (result.success()) {
                     // 更新状态和内容哈希
-                    KnowledgeSource completed = source.withStatus(STATUS_SUCCESS);
+                    KnowledgeSource completed = source
+                            .withStatus(STATUS_SUCCESS)
+                            .withContentHash(result.contentHash())
+                            .withFetchedAt(Instant.now())
+                            .withRetryCount(0)
+                            .withErrorMessage(null);
                     sourceRepository.save(completed);
                     totalProcessed += result.indexedCount();
                     if (result.skipped()) {
@@ -125,7 +147,9 @@ public class KnowledgeSyncScheduler {
                 } else {
                     // 标记为失败，增加重试计数
                     int newRetryCount = (source.getRetryCount() != null ? source.getRetryCount() : 0) + 1;
-                    sourceRepository.save(source.withStatus(STATUS_FAILED));
+                    sourceRepository.save(source.withStatus(STATUS_FAILED)
+                            .withRetryCount(newRetryCount)
+                            .withErrorMessage("sync failed after retries"));
                     totalFailed++;
                     log.warn("[KnowledgeSyncScheduler] Source {} sync failed after {} retries",
                             source.getSourceType(), newRetryCount);
@@ -137,7 +161,10 @@ public class KnowledgeSyncScheduler {
                 log.error("[KnowledgeSyncScheduler] Unexpected error processing source {}: {}",
                         source.getSourceType(), e.getMessage(), e);
                 try {
-                    sourceRepository.save(source.withStatus(STATUS_FAILED));
+                    int retryCount = (source.getRetryCount() != null ? source.getRetryCount() : 0) + 1;
+                    sourceRepository.save(source.withStatus(STATUS_FAILED)
+                            .withRetryCount(retryCount)
+                            .withErrorMessage(e.getMessage()));
                 } catch (Exception ignored) {
                     // 仓储更新失败不影响主流程
                 }

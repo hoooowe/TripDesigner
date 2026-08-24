@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.tripdesigner.community.domain.CommunityComment;
 import com.tripdesigner.community.domain.CommunityCommentRepository;
 import com.tripdesigner.community.domain.PostStatus;
+import com.tripdesigner.common.exception.BizException;
+import com.tripdesigner.common.response.ResultCode;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -24,7 +26,9 @@ public class CommunityCommentRepositoryImpl implements CommunityCommentRepositor
         if (po.getId() == null) {
             mapper.insert(po);
         } else {
-            mapper.updateById(po);
+            if (mapper.updateById(po) != 1) {
+                throw new BizException(ResultCode.COMMON_BAD_REQUEST, "comment was modified concurrently");
+            }
         }
         return fromPO(po);
     }
@@ -46,6 +50,11 @@ public class CommunityCommentRepositoryImpl implements CommunityCommentRepositor
     @Override
     public void deleteById(Long id) {
         mapper.deleteById(id);
+    }
+
+    @Override
+    public void adjustLikeCount(Long id, int delta) {
+        mapper.adjustLikeCount(id, delta);
     }
 
     private CommunityCommentPO toPO(CommunityComment c) {

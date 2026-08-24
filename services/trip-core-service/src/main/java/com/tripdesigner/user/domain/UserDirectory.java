@@ -1,6 +1,8 @@
 package com.tripdesigner.user.domain;
 
 import java.util.Optional;
+import java.util.Collection;
+import java.util.Map;
 
 /**
  * 面向其他业务域的用户目录端口。
@@ -11,6 +13,7 @@ import java.util.Optional;
 public interface UserDirectory {
 
     Optional<UserSummary> findById(Long userId);
+    Map<Long, UserSummary> findByIds(Collection<Long> userIds);
 
     record UserSummary(Long id, String email, String nickname, String status) {
     }

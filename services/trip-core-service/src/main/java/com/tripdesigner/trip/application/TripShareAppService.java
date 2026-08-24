@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -86,15 +87,20 @@ public class TripShareAppService {
             throw new BizException(ResultCode.PERMISSION_DENIED, "share expired");
         }
 
-        TripShare incremented = share.incrementViews();
-        tripShareRepo.save(incremented);
+        if (!tripShareRepo.consumeView(token)) {
+            throw new BizException(ResultCode.PERMISSION_DENIED, "share view limit reached");
+        }
 
         Trip trip = tripRepo.findById(share.getTripId())
                 .orElseThrow(() -> new BizException(ResultCode.TRIP_NOT_FOUND));
 
-        List<TripDayVo> days = tripDayRepo.findByTripId(share.getTripId()).stream()
-                .map(d -> TripDayVo.from(d, tripActivityRepo.findByTripDayId(d.getId())
-                        .stream().map(TripActivityVo::from).collect(Collectors.toList())))
+        List<com.tripdesigner.trip.domain.TripDay> tripDays = tripDayRepo.findByTripId(share.getTripId());
+        Map<Long, List<com.tripdesigner.trip.domain.TripActivity>> activitiesByDay = tripActivityRepo
+                .findByTripDayIds(tripDays.stream().map(com.tripdesigner.trip.domain.TripDay::getId).toList())
+                .stream().collect(Collectors.groupingBy(com.tripdesigner.trip.domain.TripActivity::getTripDayId));
+        List<TripDayVo> days = tripDays.stream()
+                .map(d -> TripDayVo.from(d, activitiesByDay.getOrDefault(d.getId(), List.of())
+                        .stream().map(TripActivityVo::from).toList()))
                 .collect(Collectors.toList());
 
         return TripDetailVo.from(TripVo.from(trip), days);

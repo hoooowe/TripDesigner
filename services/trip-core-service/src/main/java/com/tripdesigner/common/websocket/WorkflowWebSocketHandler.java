@@ -31,8 +31,8 @@ public class WorkflowWebSocketHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         String sessionId = extractSessionId(session);
-        if (sessionId == null) {
-            session.close(CloseStatus.BAD_DATA);
+        if (sessionId == null || session.getAttributes().get(WorkflowHandshakeInterceptor.USER_ID_ATTRIBUTE) == null) {
+            session.close(CloseStatus.POLICY_VIOLATION);
             return;
         }
         sessionMap.computeIfAbsent(sessionId, k -> Collections.newSetFromMap(new ConcurrentHashMap<>()))

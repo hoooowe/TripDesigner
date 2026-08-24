@@ -3,10 +3,10 @@ package com.tripdesigner.knowledge.rag;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tripdesigner.knowledge.config.KnowledgeProperties;
+import com.tripdesigner.knowledge.application.KnowledgeVectorWriter;
 import com.tripdesigner.knowledge.embedding.EmbeddingServiceFactory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -82,7 +82,6 @@ import java.util.Set;
  */
 @Slf4j
 @Service
-@Primary
 @RequiredArgsConstructor
 public class VectorRagService implements RagRetrievalService {
 
@@ -132,7 +131,7 @@ public class VectorRagService implements RagRetrievalService {
             List<RagSearchResult> vectorResults =
                     ragSearchRepository.vectorSearch(embedding, effective);
             List<RagSearchResult> metadataResults =
-                    ragSearchRepository.metadataSearch(effective);
+                    ragSearchRepository.keywordSearch(query, effective);
 
             // Merge by chunkId, keeping the higher score for duplicates.
             Map<Long, RagSearchResult> merged = new LinkedHashMap<>();
@@ -283,7 +282,16 @@ public class VectorRagService implements RagRetrievalService {
     }
 
     private String buildCacheKey(String method, String query, SearchFilters filters) {
-        String signature = method + "|" + query + "|" + filters;
+        String version = "0";
+        try {
+            String storedVersion = redisTemplate.opsForValue().get(KnowledgeVectorWriter.INDEX_VERSION_KEY);
+            if (storedVersion != null) {
+                version = storedVersion;
+            }
+        } catch (Exception ignored) {
+            // Use the base generation while Redis is unavailable.
+        }
+        String signature = version + "|" + method + "|" + query + "|" + filters;
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] hash = md.digest(signature.getBytes(StandardCharsets.UTF_8));

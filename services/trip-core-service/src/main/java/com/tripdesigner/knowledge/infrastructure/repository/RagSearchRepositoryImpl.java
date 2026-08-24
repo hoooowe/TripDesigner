@@ -50,7 +50,7 @@ public class RagSearchRepositoryImpl implements RagSearchRepository {
         List<KnowledgeChunkPO> results = mapper.keywordSearch(query, filters);
         List<RagSearchResult> ragResults = new ArrayList<>();
         for (KnowledgeChunkPO po : results) {
-            ragResults.add(toRagSearchResult(po, computeScore(po.getDistance())));
+            ragResults.add(toRagSearchResult(po, computeKeywordScore(po.getDistance())));
             if (ragResults.size() >= filters.topK()) {
                 break;
             }
@@ -115,6 +115,11 @@ public class RagSearchRepositoryImpl implements RagSearchRepository {
         if (distance == null) return 0.0;
         double score = 1.0 - distance;
         return Math.max(0.0, Math.min(1.0, score));
+    }
+
+    private double computeKeywordScore(Double rank) {
+        if (rank == null || rank <= 0) return 0.0;
+        return rank / (1.0 + rank);
     }
 
     private RagSearchResult toRagSearchResult(KnowledgeChunkPO po, double score) {
