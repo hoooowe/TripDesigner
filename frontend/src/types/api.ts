@@ -118,6 +118,36 @@ export interface TripActivityVO {
   sortOrder: number
 }
 
+export interface OptimizationTimeWindow {
+  startTime: string
+  endTime: string
+}
+
+export interface DayOptimizationRequest {
+  timeWindow?: OptimizationTimeWindow
+  instruction: string
+  lockedActivityIds: number[]
+}
+
+export interface ActivityPlan {
+  name: string
+  startTime: string | null
+  endTime: string | null
+  place: string | null
+}
+
+export interface DayOptimizationPreview {
+  timeWindow?: OptimizationTimeWindow | null
+  previewId: string | null
+  dayId: number
+  changes: Array<{
+    activityId: number
+    name: string
+    before: ActivityPlan
+    after: ActivityPlan
+  }>
+}
+
 // Destination
 export interface DestinationVO {
   id: number

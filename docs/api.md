@@ -46,6 +46,29 @@
 | PUT | `/trips/{tripId}/days/{dayId}` | 更新行程日 |
 | DELETE | `/trips/{tripId}/days/{dayId}` | 删除行程日 |
 
+### 单日局部改程
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/trips/{tripId}/days/{dayId}/optimization/preview` | 提交 `instruction`（1–1000 字符）、本次锁定的 `lockedActivityIds` 和可选的 `timeWindow`，生成调整预览 |
+| POST | `/trips/{tripId}/days/{dayId}/optimization/{previewId}/confirm` | 按服务端保存的预览一次性应用所有改动，无需请求体，可用同一 ID 重试 |
+
+例如，只重排当天 12:00 至 18:00，同时保留已预约的活动 42，可以提交以下请求体。
+
+```json
+{
+  "instruction": "下午下雨，改为室内活动",
+  "lockedActivityIds": [42],
+  "timeWindow": { "startTime": "12:00", "endTime": "18:00" }
+}
+```
+
+时段使用行程当天的本地时间，精确到分钟，开始须早于结束。只有原起止时间完整、时长为正且完全落在时段内的未锁定活动可调整。调整后的活动也须完全落在该时段内，可以恰好在 12:00 开始或 18:00 结束。跨越边界、时间未定、已锁定及其他日期的活动保持原样。省略 `timeWindow` 或传 `null` 时沿用全天模式。
+
+预览返回 `dayId`、`previewId`、本次 `timeWindow` 和 `changes`。每个变更包含 `activityId` 与 `before`、`after` 两套活动名称、起止时间和地点。没有可应用的调整时，`changes` 为空，跳过确认。确认只需要预览 ID，服务端按预览保存的时段核对变更。
+
+每份预览有效期为 30 分钟。确认时若当天活动、行程日或目的地已变化，接口返回业务码 `409`，客户端应刷新并重新预览。
+
 ### 活动
 
 | 方法 | 路径 | 说明 |

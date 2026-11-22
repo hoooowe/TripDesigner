@@ -6,7 +6,7 @@ import type {
   CreateTripRequest, UpdateTripRequest, TripVO, TripDetailVO,
   CreateTripDayRequest, UpdateTripDayRequest, TripDayVO,
   CreateTripActivityRequest, UpdateTripActivityRequest, TripActivityVO,
-  DestinationVO,
+  DestinationVO, DayOptimizationRequest, DayOptimizationPreview,
 } from '@/types/api'
 
 export const tripApi = {
@@ -23,6 +23,11 @@ export const tripApi = {
   createDay: (tripId: number, data: CreateTripDayRequest) => request.post<TripDayVO>(`/trips/${tripId}/days`, data),
   updateDay: (tripId: number, dayId: number, data: UpdateTripDayRequest) => request.put<TripDayVO>(`/trips/${tripId}/days/${dayId}`, data),
   deleteDay: (tripId: number, dayId: number) => request.delete(`/trips/${tripId}/days/${dayId}`),
+
+  previewOptimization: (tripId: number, dayId: number, data: DayOptimizationRequest) =>
+    request.post<DayOptimizationPreview>(`/trips/${tripId}/days/${dayId}/optimization/preview`, data, { timeout: 120000 }),
+  confirmOptimization: (tripId: number, dayId: number, previewId: string) =>
+    request.post<void>(`/trips/${tripId}/days/${dayId}/optimization/${encodeURIComponent(previewId)}/confirm`),
 
   // TripActivity
   listActivities: (tripId: number, dayId: number) => request.get<TripActivityVO[]>(`/trips/${tripId}/days/${dayId}/activities`),
