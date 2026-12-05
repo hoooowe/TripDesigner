@@ -39,6 +39,12 @@ public class TripRepositoryImpl implements TripRepository {
     }
 
     @Override
+    public Optional<Trip> findByIdForUpdate(Long id) {
+        return Optional.ofNullable(mapper.selectOne(Wrappers.<TripPO>lambdaQuery()
+                .eq(TripPO::getId, id).last("FOR UPDATE"))).map(this::fromPO);
+    }
+
+    @Override
     public List<Trip> findByUserId(Long userId) {
         return mapper.selectList(
                 Wrappers.<TripPO>lambdaQuery()

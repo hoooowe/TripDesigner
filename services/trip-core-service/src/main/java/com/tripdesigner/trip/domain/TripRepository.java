@@ -13,6 +13,7 @@ import java.util.Optional;
 public interface TripRepository {
     Trip save(Trip trip);
     Optional<Trip> findById(Long id);
+    Optional<Trip> findByIdForUpdate(Long id);
     List<Trip> findByUserId(Long userId);
 
     /** 分页查询用户的行程列表 */

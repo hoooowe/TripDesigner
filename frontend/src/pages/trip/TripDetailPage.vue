@@ -6,6 +6,7 @@ import { weatherApi } from '@/api/weather'
 import { shareApi } from '@/api/share'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { CreateTripDayRequest, CreateTripActivityRequest, WeatherInfo, TripShareVO, CreateShareRequest } from '@/types/api'
+import TripDayOptimizationDialog from '@/components/TripDayOptimizationDialog.vue'
 import { Plus, Delete, Edit, ArrowLeft, MagicStick, Check, Close, ArrowDown, ArrowRight, Share, Sunny, MapLocation, Calendar, Wallet, Download, TrendCharts, UserFilled, Location, Notebook } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 
@@ -52,7 +53,7 @@ const newActivity = ref<{
 })
 
 const editingActivity = ref<{ dayId: number; activity: any } | null>(null)
-const generating = ref(false)
+const showOptimization = ref(false)
 const expandedDays = ref<Set<number>>(new Set())
 
 const weatherInfo = ref<WeatherInfo | null>(null)
@@ -189,6 +190,17 @@ function formatTimeDisplay(timeStr?: string): string {
 
 const days = computed(() => trip.currentTrip?.days || [])
 
+async function reloadOptimizedTrip(id: number) {
+  const res = await tripApi.detail(id)
+  if (tripId.value === id && trip.currentTrip?.id === id) trip.currentTrip = res.data
+}
+
+function onOptimizationSaved(dayId: number) {
+  expandedDays.value.add(dayId)
+  showOptimization.value = false
+  ElMessage.success('当天行程已更新')
+}
+
 async function addDay() {
   if (!tripId.value || tripId.value <= 0) {
     ElMessage.error('无效的行程 ID')
@@ -300,6 +312,7 @@ function getCategoryLabel(cat: string) {
 }
 
 watch(() => tripId.value, async (newId) => {
+  showOptimization.value = false
   if (newId) {
     await trip.fetchTrip(newId)
     loadWeather()
@@ -333,7 +346,7 @@ watch(() => tripId.value, async (newId) => {
       <div class="header-actions">
         <el-button :icon="Share" class="action-btn" @click="openShareDialog">分享</el-button>
         <el-button :icon="Download" class="action-btn" @click="showExportDialog = true">导出</el-button>
-        <el-button :icon="MagicStick" class="action-btn primary" @click="generating = true">AI 优化</el-button>
+        <el-button :icon="MagicStick" class="action-btn primary" :disabled="trip.currentTrip?.id !== tripId || !days.length" @click="showOptimization = true">AI 优化</el-button>
         <el-button v-if="!editMode" :icon="Edit" class="action-btn" @click="editMode = true">编辑</el-button>
         <el-button v-else :icon="Check" class="action-btn primary" @click="editMode = false">保存</el-button>
         <el-button v-if="editMode" :icon="Close" class="action-btn danger" @click="editMode = false">取消</el-button>
@@ -489,15 +502,11 @@ watch(() => tripId.value, async (newId) => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="generating" title="AI 优化行程" width="500px" :close-on-click-modal="false" class="dark-dialog">
-      <div class="generating-content">
-        <div class="generating-icon-wrapper">
-          <el-icon :size="48" color="var(--primary-color)"><MagicStick /></el-icon>
-          <div class="generating-glow"></div>
-        </div>
-        <p>AI 正在优化您的行程，请稍候...</p>
-      </div>
-    </el-dialog>
+    <TripDayOptimizationDialog
+      v-if="showOptimization && trip.currentTrip?.id === tripId" :key="tripId"
+      :trip-id="tripId" :days="days" :reload="reloadOptimizedTrip"
+      @close="showOptimization = false" @saved="onOptimizationSaved"
+    />
 
     <el-dialog v-model="showShareDialog" title="行程分享" width="600px" class="dark-dialog">
       <div v-loading="shareLoading">
@@ -975,44 +984,6 @@ watch(() => tripId.value, async (newId) => {
   display: flex;
   gap: 8px;
   flex-shrink: 0;
-}
-
-.generating-content {
-  text-align: center;
-  padding: 30px 20px;
-}
-
-.generating-icon-wrapper {
-  position: relative;
-  width: 80px;
-  height: 80px;
-  margin: 0 auto 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.generating-glow {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 100px;
-  height: 100px;
-  background: radial-gradient(circle, rgba(var(--primary-rgb), 0.3), transparent);
-  border-radius: 50%;
-  animation: avatar-pulse 2s ease-in-out infinite;
-}
-
-@keyframes avatar-pulse {
-  0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.6; }
-  50% { transform: translate(-50%, -50%) scale(1.1); opacity: 0.3; }
-}
-
-.generating-content p {
-  font-size: 15px;
-  color: var(--text-secondary);
-  margin: 0;
 }
 
 :deep(.dark-dialog .el-dialog) {

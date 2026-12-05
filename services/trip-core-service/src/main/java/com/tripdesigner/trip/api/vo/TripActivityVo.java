@@ -28,6 +28,7 @@ public class TripActivityVo {
     private Integer sortOrder;
     private Instant createdAt;
     private Instant updatedAt;
+    private Integer version;
 
     public static TripActivityVo from(TripActivity a) {
         return TripActivityVo.builder()
@@ -42,6 +43,7 @@ public class TripActivityVo {
                 .sortOrder(a.getSortOrder())
                 .createdAt(a.getCreatedAt())
                 .updatedAt(a.getUpdatedAt())
+                .version(a.getVersion())
                 .build();
     }
 }

@@ -5,6 +5,8 @@ package com.tripdesigner.trip.infrastructure;
  */
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.tripdesigner.common.exception.BizException;
+import com.tripdesigner.common.response.ResultCode;
 import com.tripdesigner.trip.domain.TripActivity;
 import com.tripdesigner.trip.domain.TripActivityRepository;
 import org.springframework.stereotype.Repository;
@@ -23,8 +25,8 @@ public class TripActivityRepositoryImpl implements TripActivityRepository {
         TripActivityPO po = toPO(activity);
         if (po.getId() == null) {
             mapper.insert(po);
-        } else {
-            mapper.updateById(po);
+        } else if (mapper.updateById(po) != 1) {
+            throw new BizException(ResultCode.COMMON_CONFLICT, "活动已变更，请刷新后再编辑");
         }
         return fromPO(po);
     }
@@ -39,7 +41,7 @@ public class TripActivityRepositoryImpl implements TripActivityRepository {
         return mapper.selectList(
                 Wrappers.<TripActivityPO>lambdaQuery()
                         .eq(TripActivityPO::getTripDayId, tripDayId)
-                        .orderByAsc(TripActivityPO::getSortOrder))
+                        .orderByAsc(TripActivityPO::getSortOrder, TripActivityPO::getId))
                 .stream()
                 .map(this::fromPO)
                 .toList();

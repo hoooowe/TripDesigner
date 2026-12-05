@@ -13,6 +13,7 @@ public enum ResultCode {
     // ========== 通用 ==========
     SUCCESS(0, "success"),
     COMMON_BAD_REQUEST(400, "bad request"),
+    COMMON_CONFLICT(409, "conflict"),
     COMMON_INTERNAL_ERROR(500, "internal error"),
     COMMON_NOT_FOUND(404, "not found"),
     SERVICE_UNAVAILABLE(503, "service unavailable"),

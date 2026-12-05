@@ -165,7 +165,7 @@ public class TripAppService {
     @Transactional
     public void delete(Long tripId) {
         UserContext ctx = requireAuth();
-        Trip trip = tripRepo.findById(tripId)
+        Trip trip = tripRepo.findByIdForUpdate(tripId)
                 .orElseThrow(() -> new BizException(ResultCode.TRIP_NOT_FOUND));
         verifyOwner(trip.getUserId(), ctx.userId());
 
@@ -183,10 +183,6 @@ public class TripAppService {
 
         List<TripDay> days = tripDayRepo.findByTripId(tripId);
         for (TripDay day : days) {
-            List<TripActivity> activities = tripActivityRepo.findByTripDayId(day.getId());
-            for (TripActivity activity : activities) {
-                tripActivityRepo.deleteById(activity.getId());
-            }
             tripDayRepo.deleteById(day.getId());
         }
 

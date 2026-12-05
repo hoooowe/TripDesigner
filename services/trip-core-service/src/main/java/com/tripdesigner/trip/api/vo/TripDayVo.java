@@ -26,6 +26,7 @@ public class TripDayVo {
     private String description;
     private Instant createdAt;
     private Instant updatedAt;
+    private Integer version;
     private List<TripActivityVo> activities;
 
     public static TripDayVo from(TripDay d, List<TripActivityVo> activities) {
@@ -37,6 +38,7 @@ public class TripDayVo {
                 .description(d.getDescription())
                 .createdAt(d.getCreatedAt())
                 .updatedAt(d.getUpdatedAt())
+                .version(d.getVersion())
                 .activities(activities)
                 .build();
     }
